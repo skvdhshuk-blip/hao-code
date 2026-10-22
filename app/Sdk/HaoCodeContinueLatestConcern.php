@@ -213,6 +213,10 @@ trait HaoCodeContinueLatestConcern
             sessionId: $result->sessionId,
             turnsUsed: $result->turnsUsed,
             terminationReason: $result->terminationReason,
+            model: $result->model,
+            contextWindow: $result->contextWindow,
+            maxOutputTokens: $result->maxOutputTokens,
+            calls: $result->calls,
         );
     }
 
@@ -269,6 +273,10 @@ trait HaoCodeContinueLatestConcern
             sessionId: $parent->sessionId,
             turnsUsed: $parent->turnsUsed,
             terminationReason: $parent->terminationReason,
+            model: $parent->model,
+            contextWindow: $parent->contextWindow,
+            maxOutputTokens: $parent->maxOutputTokens,
+            calls: $parent->calls,
         );
     }
 

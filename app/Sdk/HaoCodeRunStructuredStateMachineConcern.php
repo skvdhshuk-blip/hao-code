@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentInvocation;
 use HaoCode\Services\Agent\AgentLoopFactory;
@@ -107,8 +108,10 @@ trait HaoCodeRunStructuredStateMachineConcern
         $root = self::structuredJsonRootLabel($schema);
 
         return $prompt."\n\n".
-            "IMPORTANT: You MUST respond with ONLY a valid {$root} matching this schema. ".
-            "No markdown fences, no explanation, no extra text — just the raw JSON.\n\n".
+            "Submit your final answer by calling the SubmitStructuredResult tool exactly once. ".
+            "Its arguments are the answer itself; do not write the answer as prose or markdown. ".
+            "If you cannot call tools, respond with ONLY a valid {$root} matching this schema. ".
+            "No markdown fences, no explanation, no extra text.\n\n".
             "Schema:\n".$schemaJson;
     }
 
@@ -121,9 +124,10 @@ trait HaoCodeRunStructuredStateMachineConcern
         $root = self::structuredJsonRootLabel($schema);
 
         return "Your previous response was not acceptable. ".
-            "Do not call tools again unless strictly required to fill a missing field — ".
+            "Do not call tools again except SubmitStructuredResult — ".
             "previous tools may already have executed; do not repeat completed side effects.\n".
-            "Reply with ONLY the corrected {$root} matching this schema ".
+            "Call SubmitStructuredResult with the corrected {$root} matching this schema. ".
+            "If you cannot call tools, reply with ONLY the corrected {$root} ".
             "(no markdown fences, no explanation):\n".
             implode("\n", $errors).
             "\n\nSchema:\n".$schemaJson;
@@ -284,6 +288,10 @@ trait HaoCodeRunStructuredStateMachineConcern
                 sessionId: $config->ephemeral ? null : $result->sessionId,
                 turnsUsed: $result->turnsUsed,
                 terminationReason: $result->terminationReason,
+                model: $loop->modelName(),
+                contextWindow: $loop->contextWindow(),
+                maxOutputTokens: $loop->maxOutputTokens(),
+                calls: $loop->modelCalls(),
             );
         } finally {
             $run->close();

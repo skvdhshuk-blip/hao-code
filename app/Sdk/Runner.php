@@ -44,6 +44,7 @@ class Runner
         $stream = null;
 
         try {
+            self::assertImagesSupported($loop, $options->images, $agent->model);
             $userInput = $options->images !== []
                 ? ImageContentBlock::buildUserContent($prompt, $options->images, $options->cwd)
                 : $prompt;
@@ -64,6 +65,10 @@ class Runner
                 sessionId: $ephemeral ? null : $result->sessionId,
                 turnsUsed: $result->turnsUsed,
                 terminationReason: $result->terminationReason,
+                model: $loop->modelName(),
+                contextWindow: $loop->contextWindow(),
+                maxOutputTokens: $loop->maxOutputTokens(),
+                calls: $loop->modelCalls(),
             );
         } catch (HumanInterruptException $e) {
             $run->preserveSandboxOnClose();
@@ -89,6 +94,7 @@ class Runner
         $run = self::createRun($agent, $options);
         $loop = $run->loop;
         try {
+            self::assertImagesSupported($loop, $options->images, $agent->model);
             $userInput = $options->images !== []
                 ? ImageContentBlock::buildUserContent($prompt, $options->images, $options->cwd)
                 : $prompt;
@@ -138,6 +144,21 @@ class Runner
         $factory = \HaoCode\Support\Runtime\SdkRuntime::app(AgentLoopFactory::class);
 
         return SdkRunFactory::createFromAgent($agent, $options, $factory);
+    }
+
+    /**
+     * @param  list<string|array<string, mixed>>  $images
+     */
+    private static function assertImagesSupported(AgentLoop $loop, array $images, ?string $model): void
+    {
+        if ($images === [] || $loop->supportsImages()) {
+            return;
+        }
+
+        throw new \InvalidArgumentException(
+            'Model '.($model ?? 'the configured model').' does not accept image input. '
+            .'Remove the images or configure a vision-capable model.',
+        );
     }
 
 }

@@ -209,7 +209,14 @@ function methodSignature(ReflectionMethod $method): string
     $parts[count($parts) - 1] .= implode(', ', $params).')';
 
     if ($method->hasReturnType()) {
-        $parts[] = ': '.$method->getReturnType();
+        $returnType = (string) $method->getReturnType();
+        // PHP resolves `self` to the declaring class in reflection; the
+        // snapshot keeps the source-level spelling so it is stable across
+        // PHP versions.
+        if ($returnType === $method->getDeclaringClass()->getName()) {
+            $returnType = 'self';
+        }
+        $parts[] = ': '.$returnType;
     }
 
     return implode(' ', $parts);

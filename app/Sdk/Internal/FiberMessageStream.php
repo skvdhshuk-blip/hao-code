@@ -154,7 +154,12 @@ final class FiberMessageStream
                 \Fiber::getCurrent()?->suspend();
             },
             static function (string $name, mixed $result) use ($queue, $onToolComplete): void {
-                $queue->enqueue(Message::toolResult($name, $result->output, $result->isError));
+                $queue->enqueue(Message::toolResult(
+                    $name,
+                    $result->output,
+                    $result->isError,
+                    $result instanceof \HaoCode\Tools\ToolResult ? $result->durationMs : null,
+                ));
                 $onToolComplete?->__invoke($name, $result);
                 \Fiber::getCurrent()?->suspend();
             },

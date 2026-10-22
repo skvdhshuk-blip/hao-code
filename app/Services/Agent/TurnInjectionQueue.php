@@ -24,6 +24,9 @@ final class TurnInjectionQueue
     /** @var list<string> */
     private array $pending = [];
 
+    /** @var list<string> Text that also belongs in the durable transcript. */
+    private array $persistent = [];
+
     /** @var list<\Closure(int, string): ?string> */
     private array $producers = [];
 
@@ -37,6 +40,27 @@ final class TurnInjectionQueue
         if ($text !== '') {
             $this->pending[] = $text;
         }
+    }
+
+    /** Queue text that must also survive a resume. */
+    public function pushPersistent(string $text): void
+    {
+        $text = trim($text);
+        if ($text !== '') {
+            $this->persistent[] = $text;
+        }
+    }
+
+    /** Take the persistent text queued for this boundary. */
+    public function drainPersistent(): ?string
+    {
+        if ($this->persistent === []) {
+            return null;
+        }
+        $text = implode("\n\n", $this->persistent);
+        $this->persistent = [];
+
+        return $text;
     }
 
     /**

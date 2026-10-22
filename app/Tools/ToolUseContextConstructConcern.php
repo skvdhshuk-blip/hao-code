@@ -3,6 +3,7 @@
 namespace HaoCode\Tools;
 
 use HaoCode\Services\Agent\AgentRunContext;
+use HaoCode\Services\Agent\Runtime\RevealedTools;
 use HaoCode\Services\Api\LlmProvider;
 use HaoCode\Services\Cache\FileState;
 use HaoCode\Services\Cache\FileStateCache;
@@ -24,6 +25,7 @@ trait ToolUseContextConstructConcern
         \Closure|null $onWorkingDirectoryChanged = null,
         public readonly ?\HaoCode\Services\Agent\TurnInjectionQueue $turnInjections = null,
         public readonly ?string $planFilePath = null,
+        public readonly ?RevealedTools $revealedTools = null,
     ) {
         $this->onProgress = $onProgress;
         $this->shouldAbort = $shouldAbort;

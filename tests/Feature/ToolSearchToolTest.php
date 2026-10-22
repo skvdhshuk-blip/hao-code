@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use HaoCode\Contracts\DeferredToolInterface;
+use HaoCode\Services\Agent\Runtime\RevealedTools;
 use HaoCode\Tools\BaseTool;
 use HaoCode\Tools\ToolInputSchema;
 use HaoCode\Tools\ToolRegistry;
@@ -207,6 +209,40 @@ class ToolSearchToolTest extends TestCase
         $this->assertNotFalse($posWrite);
         $this->assertNotFalse($posBash);
         $this->assertLessThan($posBash, $posWrite);
+    }
+
+    public function test_search_reveals_a_deferred_tool_for_the_next_request(): void
+    {
+        $deferred = new class extends BaseTool implements DeferredToolInterface {
+            public function name(): string { return "mcp__server__lookup"; }
+            public function description(): string { return "Look up a record in the remote MCP server."; }
+            public function inputSchema(): ToolInputSchema
+            {
+                return ToolInputSchema::make(["type" => "object", "properties" => []]);
+            }
+            public function call(array $input, ToolUseContext $context): ToolResult
+            {
+                return ToolResult::success("ok");
+            }
+        };
+        $registry = $this->makeRegistry([$deferred]);
+        $revealed = new RevealedTools;
+        $context = new ToolUseContext(
+            workingDirectory: sys_get_temp_dir(),
+            sessionId: "test",
+            toolRegistry: $registry,
+            revealedTools: $revealed,
+        );
+
+        $this->assertSame([], $registry->toApiTools($revealed->snapshot()));
+
+        (new ToolSearchTool)->call(["query" => "lookup"], $context);
+
+        $this->assertSame(["mcp__server__lookup"], $revealed->snapshot());
+        $this->assertSame(
+            ["mcp__server__lookup"],
+            array_column($registry->toApiTools($revealed->snapshot()), "name"),
+        );
     }
 
     public function test_output_flattens_multiline_descriptions(): void

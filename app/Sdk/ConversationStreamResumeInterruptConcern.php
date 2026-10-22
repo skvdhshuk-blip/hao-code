@@ -371,7 +371,10 @@ trait ConversationStreamResumeInterruptConcern
             } elseif ($type === 'assistant_turn' && isset($entry['message'])) {
                 $loadedHistory->addAssistantMessage($entry['message']);
                 if (! empty($entry['tool_results'])) {
-                    $loadedHistory->addToolResultMessage($entry['tool_results']);
+                    $loadedHistory->addToolResultMessage(
+                        $entry['tool_results'],
+                        is_string($entry['user_text'] ?? null) ? $entry['user_text'] : null,
+                    );
                 }
             } elseif ($type === 'interrupt_pending' && isset($entry['checkpoint']['assistant_message'])) {
                 $interruptId = (string) ($entry['interrupt']['id'] ?? '');
@@ -385,6 +388,17 @@ trait ConversationStreamResumeInterruptConcern
             } elseif (in_array($type, ['interrupt_resolved', 'interrupt_cancelled'], true)
                 && ! empty($entry['tool_results'])) {
                 $loadedHistory->addToolResultMessage($entry['tool_results']);
+            } elseif ($type === 'compaction') {
+                $replacement = is_array($entry['replacement'] ?? null)
+                    ? array_values($entry['replacement'])
+                    : [];
+                if ($replacement === []) {
+                    continue;
+                }
+                $remaining = max(0, (int) ($entry['remaining_count'] ?? 0));
+                $current = $loadedHistory->getMessages();
+                $kept = $remaining > 0 ? array_slice($current, -$remaining) : [];
+                $loadedHistory->replaceMessages(array_merge($replacement, $kept));
             }
         }
 

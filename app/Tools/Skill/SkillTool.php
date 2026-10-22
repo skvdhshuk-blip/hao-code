@@ -131,13 +131,24 @@ PROMPT;
             }
         }
 
-        return ToolResult::success($prompt, [
+        $metadata = [
             'skill' => $skillName,
             'allowed_tools' => $skill->allowedTools,
             'model_override' => $skill->model,
             'context' => $skill->context,
             'skill_dir' => $skill->skillDir !== '' ? $skill->skillDir : null,
-        ]);
+        ];
+
+        // Inline skill instructions are the user's instructions, not tool
+        // output. The queue appends them as a text block after the tool result
+        // and the loop persists that block for resume.
+        if ($skill->context !== 'fork' && $context->turnInjections !== null) {
+            $context->turnInjections->pushPersistent($prompt);
+
+            return ToolResult::success("Launching skill: /{$skillName}", $metadata);
+        }
+
+        return ToolResult::success($prompt, $metadata);
     }
 
     private function listSkills(

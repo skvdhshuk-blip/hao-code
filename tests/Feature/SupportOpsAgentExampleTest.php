@@ -99,10 +99,10 @@ class SupportOpsAgentExampleTest extends TestCase
                 'args' => 'INC-2047',
             ]),
             function (array $payload): MockResponse {
-                $toolResult = MockAnthropicSse::lastToolResultText($payload);
-                $this->assertNotNull($toolResult);
-                $this->assertStringContainsString('GetEscalationTicket', $toolResult);
-                $this->assertStringContainsString('RunbookNotes', $toolResult);
+                $userText = MockAnthropicSse::lastUserText($payload);
+                $this->assertNotNull($userText);
+                $this->assertStringContainsString('GetEscalationTicket', $userText);
+                $this->assertStringContainsString('RunbookNotes', $userText);
 
                 return MockAnthropicSse::textResponse(
                     'Streaming triage complete. The blast radius is limited to duplicate charges after deploy 2026.04.07.'
@@ -173,7 +173,7 @@ class SupportOpsAgentExampleTest extends TestCase
             function (array $payload): MockResponse {
                 $messages = json_encode($payload['messages'] ?? [], JSON_UNESCAPED_UNICODE);
                 $this->assertIsString($messages);
-                $this->assertStringContainsString('IMPORTANT: You MUST respond with ONLY a valid JSON object', $messages);
+                $this->assertStringContainsString('Submit your final answer by calling the SubmitStructuredResult tool', $messages);
 
                 return MockAnthropicSse::textResponse(
                     '{"severity":"sev2","owner":"payments-oncall","next_action":"Disable retry worker and refund duplicate captures","customer_message":"We have contained the duplicate-charge issue and are processing refunds.","deploy_safe":false}'

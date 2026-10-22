@@ -33,6 +33,28 @@ class QueryResult implements \Stringable
         public readonly int $turnsUsed = 0,
         /** @api */
         public readonly RunTerminationReason $terminationReason = RunTerminationReason::Normal,
+        /**
+         * The model that answered, when the provider reported one.
+         *
+         * @api
+         */
+        public readonly ?string $model = null,
+        /**
+         * The model's context window and output limit used for this run.
+         *
+         * @api
+         */
+        public readonly ?int $contextWindow = null,
+        /** @api */
+        public readonly ?int $maxOutputTokens = null,
+        /**
+         * One record per model call, nested agent calls included.
+         *
+         * @api
+         *
+         * @var list<array<string, mixed>>
+         */
+        public readonly array $calls = [],
     ) {}
 
     /** @api */

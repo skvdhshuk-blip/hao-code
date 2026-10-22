@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HaoCode\Tools;
 
+use HaoCode\Contracts\DeferredToolInterface;
 use HaoCode\Contracts\ToolInterface;
 use HaoCode\Sdk\SdkTool;
 
@@ -81,12 +82,20 @@ class ToolRegistry
     }
 
     /**
-     * Convert all enabled tools to Anthropic API tool format.
+     * Convert enabled tools to Anthropic API tool format.
+     *
+     * @param  list<string>|null  $revealedDeferred  Deferred tool names to
+     *        advertise; null keeps every tool (legacy callers).
      */
-    public function toApiTools(): array
+    public function toApiTools(?array $revealedDeferred = null): array
     {
         $apiTools = [];
         foreach ($this->getAllTools() as $name => $tool) {
+            if ($revealedDeferred !== null
+                && $tool instanceof DeferredToolInterface
+                && ! in_array($name, $revealedDeferred, true)) {
+                continue;
+            }
             $this->assertStableIdentity($name, $tool);
             $schema = $this->schemaFor($name, $tool);
 

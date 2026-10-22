@@ -19,6 +19,7 @@ use HaoCode\Services\Permissions\PermissionChecker;
 use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Services\Telemetry\PhoenixTracer;
 use HaoCode\Tools\Skill\SkillLoader;
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolRegistry;
 
 /** Owns run-context normalization and concrete AgentLoop construction. @internal */
@@ -117,7 +118,7 @@ final class AgentLoopBuilder
                         systemPromptPath: $this->systemPromptPath,
                     ),
                 outputStyleLoader: new OutputStyleLoader($runContext->projectDirectory),
-                textOnly: $toolRegistry->getAllTools() === [],
+                textOnly: $this->hasNoModelFacingTools($toolRegistry) || ! $settings->supportsTools(),
                 includeMemoryInTextOnly: $runContext->includeMemoryInTextOnly,
                 planFilePath: $persistence->sessionManager->getPlanFilePath(),
             );
@@ -152,6 +153,8 @@ final class AgentLoopBuilder
             $settings,
             $costTracker,
             $persistence->runJournal,
+            $runContext?->usageAccumulator,
+            $runContext?->agentId,
         );
         $orchestrator = new ToolOrchestrator(
             toolRegistry: $toolRegistry,
@@ -189,6 +192,7 @@ final class AgentLoopBuilder
                 $hookExecutor,
                 $settings->getContextWindow(),
                 $maxInputTokens,
+                $persistence->sessionManager,
             ),
             costTracker: $costTracker,
             toolRegistry: $toolRegistry,
@@ -208,5 +212,20 @@ final class AgentLoopBuilder
         }
 
         return $loop;
+    }
+
+    /**
+     * A structured run's terminal submit tool is not a user-facing capability:
+     * a run whose only tool is that one still gets the text-only prompt.
+     */
+    private function hasNoModelFacingTools(ToolRegistry $toolRegistry): bool
+    {
+        foreach ($toolRegistry->getAllTools() as $tool) {
+            if (! $tool instanceof SubmitStructuredResultTool) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

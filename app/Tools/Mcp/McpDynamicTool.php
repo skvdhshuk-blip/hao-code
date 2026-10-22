@@ -2,6 +2,7 @@
 
 namespace HaoCode\Tools\Mcp;
 
+use HaoCode\Contracts\DeferredToolInterface;
 use HaoCode\Contracts\ToolInterface;
 use HaoCode\Services\Mcp\McpConnectionException;
 use HaoCode\Services\Mcp\McpConnectionManager;
@@ -16,7 +17,7 @@ use HaoCode\Tools\ToolUseContext;
  *
  * Tool name follows the pattern: mcp__<server>__<tool>
  */
-final class McpDynamicTool implements ToolInterface
+final class McpDynamicTool implements ToolInterface, DeferredToolInterface
 {
     private const MAX_FORMATTED_OUTPUT_BYTES = 100_000;
 

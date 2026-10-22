@@ -420,15 +420,21 @@ decision semantics.
 
 ### structured()
 
-Extract structured (JSON) data from the agent's response. The schema is
-validated with a real JSON Schema validator
+Extract structured (JSON) data from the agent's response. The call advertises
+an internal `SubmitStructuredResult` tool whose input schema is the requested
+schema; a normal answer is the arguments of one such tool call, and the run
+ends as soon as it arrives. A model that cannot call tools may still answer
+with raw JSON, which remains supported. The schema is validated with a real
+JSON Schema validator
 ([`swaggest/json-schema`](https://github.com/swaggest/json-schema)). JSON
 syntax errors and schema violations enter the same retry path. Configure the
 retry budget with `HaoCodeConfig::$structuredMaxRetries` (default `1`; set to
 `0` to fail fast). Root `type: array` prompts ask for a JSON array; object
-schemas ask for a JSON object. Schemas must be self-contained: external or
-filesystem `$ref` targets are never fetched and are rejected before model
-spend; local fragment references such as `#/definitions/item` remain supported.
+schemas ask for a JSON object. Root arrays are carried through the tool as
+`{"items": [...]}` and unwrapped before validation. Schemas must be
+self-contained: external or filesystem `$ref` targets are never fetched and
+are rejected before model spend; local fragment references such as
+`#/definitions/item` remain supported.
 
 ```php
 HaoCode::structured(string $prompt, array $jsonSchema, ?HaoCodeConfig $config = null): StructuredResult
@@ -532,9 +538,13 @@ another path on the current HTTP(S) origin; URLs containing credentials, query
 strings, or fragments are rejected. Configure a named provider and select it
 with `active_provider` when the host must change.
 
-Input budgeting uses the active provider's `context_window` setting. It falls
-back to `HAOCODE_CONTEXT_WINDOW` (200000 by default) and reserves both the
-configured output tokens and a safety margin before sending a request.
+Input budgeting uses the resolved model's limits. An explicit provider or
+runtime `context_window` / `max_tokens` wins; otherwise the built-in model
+catalog supplies facts for known families (for example DeepSeek 128K context
+and 8K output), and the packaged defaults (`HAOCODE_CONTEXT_WINDOW` 200000,
+`HAOCODE_MAX_TOKENS` 16384) apply only when the catalog has no entry. The run
+reserves the output limit and a safety margin before sending a request. Models
+known to be text-only refuse image input before a request is made.
 
 ### Context compaction
 
@@ -546,6 +556,18 @@ bands. At apply time the run keeps as many whole bands as the remaining budget
 allows, so the same summary compresses harder on a full window than on an empty
 one. Without a keep-list (an older model, a degraded response) the run falls
 back to re-injecting the most recently read files, as before.
+
+A compaction is written to a durable session as a typed `compaction` entry:
+the replacement summary prefix and how many trailing messages survived. A
+later `resume()` starts from that boundary instead of replaying the raw tool
+results the summary removed.
+
+### Images in context
+
+Requests keep only the most recent 20 image blocks (`HAOCODE_MAX_CONTEXT_IMAGES`,
+`max_context_images` in config); older images are replaced with a short text
+marker in the request projection, while the stored history is untouched. Set
+the value to `-1` to keep every image, or `0` to replace all of them.
 
 ### Agent Behavior
 
@@ -1151,14 +1173,25 @@ $result->cost;                   // float — estimated cost in USD
 $result->sessionId;              // ?string — session ID for resume
 $result->turnsUsed;              // int — agent turns consumed
 $result->terminationReason;      // RunTerminationReason — typed terminal reason
+$result->model;                  // ?string — model that answered
+$result->contextWindow;          // ?int — resolved model context window
+$result->maxOutputTokens;        // ?int — resolved output limit
+$result->calls;                  // list<array> — per model call usage/timing
 
 // Helpers
 $result->inputTokens();          // int
 $result->outputTokens();         // int
 ```
 
+Each entry in `calls` is one model call: `model`, `agent_id`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_creation_tokens`,
+`context_input_tokens`, `context_window`, `wait_ms` (request to first output),
+`output_ms` (first output to end), `total_ms`, `tool_calls`, and
+`stop_reason`. Nested `AgentAsTool` / `Agent` calls appear in the same list
+with their own `agent_id`.
+
 `terminationReason` is one of `normal`, `cancelled`, `budget_exhausted`,
-`turn_limit`, or `repeated_tool_failure` from
+`turn_limit`, `repeated_tool_failure`, `plan_ready`, or `structured_result` from
 `HaoCode\Contracts\RunTerminationReason`. Branch on the enum rather than the
 response text. For v1 compatibility, cancellation and budget-limit text such
 as `(aborted)` remains unchanged even though the reason is now unambiguous.
@@ -1173,6 +1206,19 @@ the cached portion and `usage['cache_creation_tokens']` contains explicit cache
 writes (Anthropic). `usage['last_turn_input_tokens']` is the full prompt input
 of the most recent model request and is the appropriate value for current
 context-window occupancy.
+
+### previewPrompt()
+
+Return what the next turn would send without calling the provider: the
+provider-shaped system prompt blocks and the tool definitions.
+
+```php
+$preview = HaoCode::previewPrompt(new HaoCodeConfig(allowedTools: ['Read']));
+count($preview['tools']); // schemas the next request would carry
+```
+
+Use it to audit prompt size and tool-schema cost before a run. It does not
+create a provider request and does not execute a turn.
 
 ---
 
@@ -1214,6 +1260,12 @@ $result = HaoCode::query('Look up the current Symfony Process API with Context7'
 
 MCP connections belong to the isolated SDK run and are closed with it. No MCP
 server is started or contacted when `allowedTools` does not enable an MCP tool.
+
+When a run registers `ToolSearch` and eight or more MCP tools, their
+definitions are deferred: the first request advertises `ToolSearch` instead of
+the whole MCP catalog, and tools a search matches become callable from the next
+request on. With fewer MCP tools, every enabled definition is advertised as
+usual.
 With a sandbox active, the wildcard `allowedTools: ['*']` does not implicitly
 enable host-side MCP servers; list each required `mcp__...` tool explicitly.
 For stdio servers, Hao Code passes only basic launch variables (`PATH`, `HOME`,
@@ -1464,6 +1516,8 @@ $result = HaoCode::query('Review auth.php for security', new HaoCodeConfig(
 ));
 ```
 
+An inline skill's expanded prompt is delivered as a user text block after the Skill tool result, not as the tool result itself, and the trailing text is stored with the turn so a resumed session keeps it. A `context: 'fork'` skill returns its child agent's result instead.
+
 ### Skill vs Tool
 
 | | SdkSkill | SdkTool |
@@ -1474,7 +1528,7 @@ $result = HaoCode::query('Review auth.php for security', new HaoCodeConfig(
 | Appears in system prompt | Yes (Available skills list) | Yes (API tools list) |
 | Can restrict tools | Yes (`allowedTools`, including input patterns) | No |
 | Isolated execution | Yes (`context: 'fork'`) | No |
-| Returns | Expanded prompt text | `handle()` return string |
+| Returns | Inline: prompt injected as user text; fork: child result | `handle()` return string |
 
 File-based skills are loaded from `~/.haocode/skills` and
 `<project>/.haocode/skills`. Additional catalogs must be opted in explicitly:
@@ -1538,7 +1592,7 @@ through tool permissions, hooks, and skill capability scope.
 | `turn` | `$msg->turnNumber` | A new agent turn started |
 | `text` | `$msg->text` | Streaming text delta |
 | `tool_start` | `$msg->toolName`, `$msg->toolInput` | Tool execution began |
-| `tool_result` | `$msg->toolName`, `$msg->toolOutput`, `$msg->toolIsError` | Tool completed |
+| `tool_result` | `$msg->toolName`, `$msg->toolOutput`, `$msg->toolIsError`, `$msg->durationMs` | Tool completed; `durationMs` is the tool call's wall time |
 | `result` | `$msg->text`, `$msg->usage`, `$msg->cost`, `$msg->sessionId`, `$msg->terminationReason` | Final result with a typed `RunTerminationReason` |
 | `error` | `$msg->error` | An error occurred |
 | `interrupt` | `$msg->interrupt`, `$msg->sessionId` | Generation paused for human input; no `result` follows in that stream |
@@ -2317,7 +2371,7 @@ OpenAI Chat Completions streaming uses PHP's native stream wrapper, so a
 `MockHttpClient` does not intercept that SSE transport; use a local HTTP fixture
 server or an explicitly gated live test for that provider.
 
-`composer test` first enforces the repository's 500-physical-line limit for
+`composer test` first enforces the repository's 800-physical-line limit for
 every Git-tracked PHP file, then verifies that every ordinary `*Test.php` file
 is covered by `phpunit.xml` and runs the complete non-live suite. The file-size
 contract has no legacy allowlist and can be run independently with

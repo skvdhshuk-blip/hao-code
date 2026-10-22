@@ -45,6 +45,11 @@ class SdkE2ETest extends TestCase
     use SdkE2ETestTestAskUserValidatesAnswersBeforeClaimingCheckpointConcern;
     use SdkE2ETestTestForegroundWorktreeAgentFinalizesAndReportsAfterInterruptResumeConcern;
     use SdkE2ETestTestStructuredRetryReusesConversationSoToolsRunOnceConcern;
+    use SdkE2ETestTestStructuredSubmitToolConcern;
+    use SdkE2ETestTestImageGateConcern;
+    use SdkE2ETestTestCompactionResumeConcern;
+    use SdkE2ETestTestPromptPreviewConcern;
+    use SdkE2ETestTestModelCallLedgerConcern;
 
     private string $tempRoot;
 

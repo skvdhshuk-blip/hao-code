@@ -48,4 +48,24 @@ class HaoCode
     use HaoCodeContinueLatestConcern;
     use HaoCodeRunStructuredStateMachineConcern;
 
+    /**
+     * What a turn started now would send: the system prompt and tool
+     * definitions, without calling the provider.
+     *
+     * Useful for checking prompt size and tool-schema cost before a run.
+     *
+     * @return array{system: array<int, array<string, mixed>>, tools: array<int, array<string, mixed>>}
+     * @api
+     */
+    public static function previewPrompt(?HaoCodeConfig $config = null): array
+    {
+        $config ??= new HaoCodeConfig(allowedTools: [], ephemeral: true);
+        $conversation = self::conversation($config);
+        try {
+            return $conversation->previewPrompt();
+        } finally {
+            $conversation->close();
+        }
+    }
+
 }

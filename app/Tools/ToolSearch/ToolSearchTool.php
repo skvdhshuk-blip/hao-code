@@ -65,6 +65,11 @@ class ToolSearchTool extends BaseTool
         // Sort by score descending
         usort($results, fn($a, $b) => $b['score'] <=> $a['score']);
 
+        // Deferred tools become callable from the next request on. Without
+        // this, OpenAI-compatible providers would reject the call because the
+        // name is absent from request.tools.
+        $context->revealedTools?->revealMany(array_column($results, 'name'));
+
         $lines = ["Found " . count($results) . " matching tools:"];
         foreach ($results as $r) {
             $lines[] = "  {$r['name']}: {$r['description']}";
@@ -76,9 +81,10 @@ class ToolSearchTool extends BaseTool
     public function isReadOnly(array $input): bool { return true; }
 
     /**
-     * ToolSearch itself should always be included in the prompt (never deferred).
+     * ToolSearch itself is never deferred, and it must run in the parent
+     * process: the revealed set it writes is read by the next request.
      */
-    public function isConcurrencySafe(array $input): bool { return true; }
+    public function isConcurrencySafe(array $input): bool { return false; }
 
     /**
      * @return array<int, string>

@@ -4,6 +4,7 @@ namespace HaoCode\Services\Agent;
 
 use HaoCode\Tools\Skill\SkillCapability;
 use HaoCode\Tools\Skill\SkillModelResolver;
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolResult;
 use HaoCode\Tools\ToolUseContext;
 
@@ -97,7 +98,10 @@ final class SkillScopeState
         if ($resumeAllowedTools !== null && ! in_array($toolName, $resumeAllowedTools, true)) {
             return false;
         }
-        if ($this->activeAllowedTools === null || $toolName === 'Skill') {
+        if ($this->activeAllowedTools === null
+            || $toolName === 'Skill'
+            || $toolName === SubmitStructuredResultTool::NAME
+            || $toolName === 'ToolSearch') {
             return true;
         }
 

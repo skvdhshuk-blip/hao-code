@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use HaoCode\Services\Agent\TurnInjectionQueue;
 use HaoCode\Tools\Skill\SkillDefinition;
 use HaoCode\Tools\Skill\SkillLoader;
 use HaoCode\Tools\ToolUseContext;
@@ -64,6 +65,23 @@ class SkillToolTest extends TestCase
     }
 
     // ─── expandPrompt — $ARGUMENTS substitution ───────────────────────────
+
+    public function test_inline_skill_body_becomes_a_persistent_user_injection(): void
+    {
+        $skill = $this->makeSkill('review', 'Review the current changes.');
+        $loader = $this->makeLoader(['review' => $skill]);
+        $queue = new TurnInjectionQueue;
+        $context = new ToolUseContext(
+            workingDirectory: sys_get_temp_dir(),
+            sessionId: 'sess_test_123',
+            turnInjections: $queue,
+        );
+
+        $result = (new SkillTool($loader))->call(['skill' => 'review'], $context);
+
+        $this->assertSame('Launching skill: /review', $result->output);
+        $this->assertStringContainsString('Review the current changes.', (string) $queue->drainPersistent());
+    }
 
     public function test_arguments_substitution_in_prompt(): void
     {

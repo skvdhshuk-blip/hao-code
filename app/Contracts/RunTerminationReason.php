@@ -19,4 +19,7 @@ enum RunTerminationReason: string
 
     /** A plan is ready for the host to review; the run stopped instead of implementing it. */
     case PlanReady = 'plan_ready';
+
+    /** The model submitted a structured answer through SubmitStructuredResult. */
+    case StructuredResult = 'structured_result';
 }

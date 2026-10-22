@@ -14,6 +14,7 @@ use HaoCode\Tools\Skill\SkillCapability;
 use HaoCode\Tools\Skill\SkillDefinition;
 use HaoCode\Tools\Skill\SkillModelResolver;
 use HaoCode\Tools\Skill\SkillTool;
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolRegistry;
 use HaoCode\Tools\ToolUseContext;
 
@@ -157,6 +158,18 @@ final class AgentToolSetBuilder
                 $toolRegistry->replace($configTool);
             } else {
                 $toolRegistry->register($configTool);
+            }
+        }
+
+        // Structured runs answer through one terminal tool call. Only the root
+        // run gets it: a nested agent inherits the parent's responseSchema but
+        // must not end the parent's turn with its own answer.
+        if ($runContext->responseSchema !== null && $invocation->parentToolRegistry === null) {
+            $submit = new SubmitStructuredResultTool($runContext->responseSchema);
+            if ($toolRegistry->has(SubmitStructuredResultTool::NAME)) {
+                $toolRegistry->replace($submit);
+            } else {
+                $toolRegistry->register($submit);
             }
         }
 

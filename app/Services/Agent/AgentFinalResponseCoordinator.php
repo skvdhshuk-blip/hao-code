@@ -31,9 +31,10 @@ final class AgentFinalResponseCoordinator
         callable $isCancelled,
         callable $normalizeUsage,
         callable $recordUsage,
+        ?int $maxImages = null,
     ): AgentRunOutcome {
         $compactor->microCompact($history);
-        $messages = $history->getMessagesForApi();
+        $messages = $history->getMessagesForApi($maxImages);
         $messages[] = [
             'role' => 'user',
             'content' => $reason === 'repeated identical tool failure'
@@ -43,12 +44,12 @@ final class AgentFinalResponseCoordinator
         $estimated = ContextBudget::estimateTokens($systemPrompt, $messages, []);
         if ($estimated > $maxInputTokens) {
             $compactor->compact($history);
-            $messages = $history->getMessagesForApi();
+            $messages = $history->getMessagesForApi($maxImages);
             $messages[] = ['role' => 'user', 'content' =>
                 'Return the final answer now without tools, using the retained evidence.'];
             if (ContextBudget::estimateTokens($systemPrompt, $messages, []) > $maxInputTokens) {
                 $compactor->emergencyCompact($history);
-                $messages = $history->getMessagesForApi();
+                $messages = $history->getMessagesForApi($maxImages);
                 $messages[] = ['role' => 'user', 'content' =>
                     'Return a concise final answer now without tools, using the retained evidence previews.'];
             }

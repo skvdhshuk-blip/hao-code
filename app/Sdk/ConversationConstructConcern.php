@@ -66,6 +66,7 @@ trait ConversationConstructConcern
         $stream = null;
         try {
             $this->turnCount++;
+            $this->assertImagesSupported($images);
 
             $userInput = $images !== []
                 ? ImageContentBlock::buildUserContent($prompt, $images, $this->config->cwd)
@@ -101,6 +102,10 @@ trait ConversationConstructConcern
                 // Per-operation Agent loop turns (not cumulative conversation sends).
                 turnsUsed: $result->turnsUsed,
                 terminationReason: $result->terminationReason,
+                model: $this->loop->modelName(),
+                contextWindow: $this->loop->contextWindow(),
+                maxOutputTokens: $this->loop->maxOutputTokens(),
+                calls: $this->loop->modelCalls(),
             );
         } finally {
             $this->endOperation();
@@ -131,6 +136,7 @@ trait ConversationConstructConcern
 
         try {
             $this->turnCount++;
+            $this->assertImagesSupported($images);
 
             $userInput = $images !== []
                 ? ImageContentBlock::buildUserContent($prompt, $images, $this->config->cwd)
@@ -237,9 +243,31 @@ trait ConversationConstructConcern
                 sessionId: $this->loop->getSessionManager()->getSessionId(),
                 turnsUsed: $this->loop->getLastRunTurns(),
                 terminationReason: $outcome->terminationReason,
+                model: $this->loop->modelName(),
+                contextWindow: $this->loop->contextWindow(),
+                maxOutputTokens: $this->loop->maxOutputTokens(),
+                calls: $this->loop->modelCalls(),
             );
         } finally {
             $this->endOperation();
         }
+    }
+
+    /**
+     * Refuse images up front when the resolved model is known to be text-only.
+     *
+     * @param  list<string|array<string, mixed>>  $images
+     */
+    private function assertImagesSupported(array $images): void
+    {
+        if ($images === [] || $this->loop->supportsImages()) {
+            return;
+        }
+
+        $model = $this->config->model ?? 'the configured model';
+        throw new \InvalidArgumentException(
+            "Model {$model} does not accept image input. "
+            .'Remove the images or configure a vision-capable model.',
+        );
     }
 }

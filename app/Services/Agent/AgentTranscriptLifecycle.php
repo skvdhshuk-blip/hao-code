@@ -119,10 +119,10 @@ final class AgentTranscriptLifecycle
         return true;
     }
 
-    public function persistTurn(array $assistantMessage, array $toolResults): void
+    public function persistTurn(array $assistantMessage, array $toolResults, ?string $userText = null): void
     {
         try {
-            $this->sessions->recordTurn($assistantMessage, $toolResults);
+            $this->sessions->recordTurn($assistantMessage, $toolResults, $userText);
         } catch (\Throwable $error) {
             $this->persistenceFailed = true;
             throw new \RuntimeException(

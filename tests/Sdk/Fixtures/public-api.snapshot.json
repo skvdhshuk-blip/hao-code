@@ -39,7 +39,8 @@
             "BudgetExhausted": "budget_exhausted",
             "TurnLimit": "turn_limit",
             "RepeatedToolFailure": "repeated_tool_failure",
-            "PlanReady": "plan_ready"
+            "PlanReady": "plan_ready",
+            "StructuredResult": "structured_result"
         }
     },
     "HaoCode\\Sdk\\AbortController": {
@@ -437,6 +438,11 @@
                 "api": false,
                 "internal": true
             },
+            "previewPrompt": {
+                "signature": "public function previewPrompt() : array",
+                "api": true,
+                "internal": false
+            },
             "resumeInterrupt": {
                 "signature": "public function resumeInterrupt(string $interruptId, array $decisions) : HaoCode\\Sdk\\QueryResult",
                 "api": true,
@@ -579,6 +585,11 @@
             },
             "conversation": {
                 "signature": "public static function conversation(?HaoCode\\Sdk\\HaoCodeConfig $config = null) : HaoCode\\Sdk\\Conversation",
+                "api": true,
+                "internal": false
+            },
+            "previewPrompt": {
+                "signature": "public static function previewPrompt(?HaoCode\\Sdk\\HaoCodeConfig $config = null) : array",
                 "api": true,
                 "internal": false
             },
@@ -1263,7 +1274,7 @@
                 "internal": false
             },
             "toolResult": {
-                "signature": "public static function toolResult(string $toolName, string $output, bool $isError = false) : self",
+                "signature": "public static function toolResult(string $toolName, string $output, bool $isError = false, ?int $durationMs = null) : self",
                 "api": true,
                 "internal": false
             },
@@ -1291,6 +1302,11 @@
             },
             "decision": {
                 "signature": "public readonly ?string $decision",
+                "api": true,
+                "internal": false
+            },
+            "durationMs": {
+                "signature": "public readonly ?int $durationMs",
                 "api": true,
                 "internal": false
             },
@@ -1382,7 +1398,7 @@
         "internal": false,
         "methods": {
             "__construct": {
-                "signature": "public function __construct(string $text, array $usage, float $cost, ?string $sessionId = null, int $turnsUsed = 0, HaoCode\\Contracts\\RunTerminationReason $terminationReason = \"normal\")",
+                "signature": "public function __construct(string $text, array $usage, float $cost, ?string $sessionId = null, int $turnsUsed = 0, HaoCode\\Contracts\\RunTerminationReason $terminationReason = \"normal\", ?string $model = null, ?int $contextWindow = null, ?int $maxOutputTokens = null, array $calls = [])",
                 "api": true,
                 "internal": false
             },
@@ -1403,8 +1419,28 @@
             }
         },
         "properties": {
+            "calls": {
+                "signature": "public readonly array $calls",
+                "api": true,
+                "internal": false
+            },
+            "contextWindow": {
+                "signature": "public readonly ?int $contextWindow",
+                "api": true,
+                "internal": false
+            },
             "cost": {
                 "signature": "public readonly float $cost",
+                "api": true,
+                "internal": false
+            },
+            "maxOutputTokens": {
+                "signature": "public readonly ?int $maxOutputTokens",
+                "api": true,
+                "internal": false
+            },
+            "model": {
+                "signature": "public readonly ?string $model",
                 "api": true,
                 "internal": false
             },

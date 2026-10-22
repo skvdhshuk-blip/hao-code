@@ -61,6 +61,8 @@ class Message
         public readonly ?string $reason = null,
         /** @api */
         public readonly ?RunTerminationReason $terminationReason = null,
+        /** @api */
+        public readonly ?int $durationMs = null,
     ) {}
 
     /** @api */
@@ -76,9 +78,19 @@ class Message
     }
 
     /** @api */
-    public static function toolResult(string $toolName, string $output, bool $isError = false): self
-    {
-        return new self(type: 'tool_result', toolName: $toolName, toolOutput: $output, toolIsError: $isError);
+    public static function toolResult(
+        string $toolName,
+        string $output,
+        bool $isError = false,
+        ?int $durationMs = null,
+    ): self {
+        return new self(
+            type: 'tool_result',
+            toolName: $toolName,
+            toolOutput: $output,
+            toolIsError: $isError,
+            durationMs: $durationMs,
+        );
     }
 
     /** @api */

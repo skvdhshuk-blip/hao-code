@@ -60,10 +60,10 @@ trait SdkE2ETestTestConversationExposesCostAndSessionIdConcern
             ]),
             // Agent receives the expanded skill prompt and acts on it
             function (array $payload): MockResponse {
-                $toolResult = MockAnthropicSse::lastToolResultText($payload);
-                // Skill prompt should be returned as tool result
-                $this->assertStringContainsString('OWASP Top 10', $toolResult);
-                $this->assertStringContainsString('auth.php', $toolResult);
+                $userText = MockAnthropicSse::lastUserText($payload);
+                // Skill instructions arrive as user text after the tool result.
+                $this->assertStringContainsString('OWASP Top 10', $userText);
+                $this->assertStringContainsString('auth.php', $userText);
 
                 return MockAnthropicSse::textResponse('Security review complete. No critical issues found.');
             },
@@ -112,8 +112,8 @@ trait SdkE2ETestTestConversationExposesCostAndSessionIdConcern
                 'skill' => 'deploy',
             ]),
             function (array $payload): MockResponse {
-                $toolResult = MockAnthropicSse::lastToolResultText($payload);
-                $this->assertStringContainsString('Deploy to production', $toolResult);
+                $userText = MockAnthropicSse::lastUserText($payload);
+                $this->assertStringContainsString('Deploy to production', $userText);
 
                 return MockAnthropicSse::textResponse('Deployment initiated.');
             },
@@ -177,8 +177,8 @@ trait SdkE2ETestTestConversationExposesCostAndSessionIdConcern
             ]),
             // Agent then calls custom tool
             function (array $payload): MockResponse {
-                $toolResult = MockAnthropicSse::lastToolResultText($payload);
-                $this->assertStringContainsString('Check all systems', $toolResult);
+                $userText = MockAnthropicSse::lastUserText($payload);
+                $this->assertStringContainsString('Check all systems', $userText);
 
                 return MockAnthropicSse::toolUseResponse('toolu_db', 'CheckDB', []);
             },
@@ -244,11 +244,11 @@ trait SdkE2ETestTestConversationExposesCostAndSessionIdConcern
                 'args' => 'billing.php',
             ]),
             function (array $payload): MockResponse {
-                $toolResult = MockAnthropicSse::lastToolResultText($payload);
-                $this->assertNotNull($toolResult);
-                $this->assertStringContainsString('Validate release readiness', $toolResult);
-                $this->assertStringContainsString('billing.php', $toolResult);
-                $this->assertStringContainsString('rollback checklist', $toolResult);
+                $userText = MockAnthropicSse::lastUserText($payload);
+                $this->assertNotNull($userText);
+                $this->assertStringContainsString('Validate release readiness', $userText);
+                $this->assertStringContainsString('billing.php', $userText);
+                $this->assertStringContainsString('rollback checklist', $userText);
 
                 return MockAnthropicSse::textResponse('Release guard review complete.');
             },

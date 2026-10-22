@@ -48,4 +48,21 @@ class Conversation
      * derived from the same constructor config.
      */
     private readonly RunOptions $options;
+
+    /**
+     * What the next turn would send now: the system prompt blocks and the
+     * tool definitions, without contacting the provider.
+     *
+     * @return array{system: array<int, array<string, mixed>>, tools: array<int, array<string, mixed>>}
+     * @api
+     */
+    public function previewPrompt(): array
+    {
+        $this->beginOperation();
+        try {
+            return $this->loop->previewPrompt();
+        } finally {
+            $this->endOperation();
+        }
+    }
 }
