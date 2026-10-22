@@ -60,7 +60,7 @@ $streamFiles = [
     'app/Sdk/ConversationConstructConcern.php',
 ];
 $runtimeFiles = [
-    'app/Services/Agent/BackgroundAgentCapacityConcern.php',
+    'app/Services/Agent/Background/BackgroundAgentCapacity.php',
     'app/Services/Agent/BackgroundAgentStateStore.php',
     'app/Sdk/Internal/LegacyHaoCodeConfigAdapter.php',
     'app/Sdk/Internal/RunBootstrap.php',

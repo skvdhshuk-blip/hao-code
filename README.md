@@ -1009,7 +1009,8 @@ for the input and data contracts.
 
 ## Source Quality Gates
 
-Every Git-tracked PHP file is limited to 500 physical lines. The rule has no
+Every Git-tracked PHP file is limited to 800 physical lines. The limit is a
+guardrail for a cohesive domain file, not a target to split by. The rule has no
 legacy allowlist and covers production code, tests, examples, and repository
 scripts. Run the standalone check with:
 
@@ -1020,7 +1021,8 @@ composer run quality:file-size
 `composer test` runs this check before test-discovery validation and the full
 non-live PHPUnit suite. GitHub Actions enforces the same contract on Linux and
 Windows. Large implementations keep their existing public class as the API and
-split cohesive behavior into same-namespace concern traits.
+extract a domain collaborator or a domain-named aspect; a `*Concern` suffix is
+not a substitute for a responsibility boundary.
 
 ## Version
 

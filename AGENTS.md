@@ -24,7 +24,7 @@
 
 - `app/Sdk/`：对 Composer 用户暴露的 SDK API。`HaoCode` 是主入口；`HaoCodeConfig`、`Conversation`、`QueryResult`、`Message`、`SdkTool`、`SdkSkill`、`SandboxConfig` 都属于重点兼容面。
 - `app/Support/Runtime/SdkRuntime.php`：SDK-only 容器启动、配置加载、核心服务和内置工具注册入口。新增内置工具或核心单例先看这里。
-- `app/Services/Agent/`：agent loop、context builder、query engine、tool orchestrator、message history、background agent 等主链路。
+- `app/Services/Agent/`：一次 agent run 的运行时。`AgentLoop` 只拥有 run 生命周期；turn、snapshot、tool pipeline、run recorder 各自是领域命名的协作者或正交 trait。职责边界见 `docs/architecture/agent-runtime.md`；不要为了 500 行硬拆 `*Concern`。
 - `app/Services/Api/`：模型 provider 适配层。`StreamingClient` 根据 provider type 分发到 Anthropic、OpenAI Responses、OpenAI Chat Completions，并把不同 wire format 翻译回统一 stream event。
 - `app/Tools/`：内置工具，包含文件、grep/glob、bash、patch、web、MCP、skill、task、team、memory、plan mode、worktree 等。
 - `app/Sdk/Sandbox/`：local / AgentRun 沙箱配置和 backend。sandbox 会替换 `Read`/`Write`/`Glob`/`Grep`；只有 `mode: full` 才允许 sandboxed `Bash`。
