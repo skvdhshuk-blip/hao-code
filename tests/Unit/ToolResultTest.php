@@ -74,6 +74,15 @@ class ToolResultTest extends TestCase
         $this->assertSame(ToolOutcome::Aborted, $restored->outcome());
     }
 
+    public function test_tool_duration_survives_transformations_and_ipc(): void
+    {
+        $result = ToolResult::success("ok")->withDuration(37);
+
+        $this->assertSame(37, $result->durationMs);
+        $this->assertSame(37, $result->withOutput("changed")->durationMs);
+        $this->assertSame(37, ToolResult::fromArray($result->toArray())->durationMs);
+    }
+
     public function test_structured_data_and_safe_error_survive_ipc_round_trip(): void
     {
         $result = ToolResult::error(

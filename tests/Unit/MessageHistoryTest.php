@@ -331,4 +331,25 @@ class MessageHistoryTest extends TestCase
 
         $this->assertNull($history->getLastAssistantText());
     }
+
+    public function test_get_messages_for_api_keeps_only_the_most_recent_images(): void
+    {
+        $image = static fn (string $data): array => [
+            'type' => 'image',
+            'source' => ['type' => 'base64', 'media_type' => 'image/png', 'data' => $data],
+        ];
+
+        $history = new MessageHistory;
+        $history->addUserMessage([['type' => 'text', 'text' => 'first'], $image('a')]);
+        $history->addUserMessage([['type' => 'text', 'text' => 'second'], $image('b')]);
+        $history->addUserMessage([['type' => 'text', 'text' => 'third'], $image('c')]);
+
+        $messages = $history->getMessagesForApi(2);
+
+        $firstBlocks = $messages[0]['content'];
+        $this->assertSame('text', $firstBlocks[1]['type']);
+        $this->assertStringContainsString('only the most recent 2 images', $firstBlocks[1]['text']);
+        $this->assertSame('image', $messages[1]['content'][1]['type']);
+        $this->assertSame('image', $messages[2]['content'][1]['type']);
+    }
 }

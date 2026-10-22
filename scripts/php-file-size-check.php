@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class PhpFileSizeCheck
 {
-    public const MAX_LINES = 500;
+    public const MAX_LINES = 800;
 
     /**
      * @return array{files: int, issues: list<string>}

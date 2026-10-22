@@ -61,6 +61,16 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Images Kept In Context
+    |--------------------------------------------------------------------------
+    | Older image blocks are replaced with a text marker before a request, so
+    | a long multimodal conversation does not resend every picture forever.
+    | Set to 0 to replace every image with a marker; -1 disables pruning.
+    */
+    'max_context_images' => (int) $environment('HAOCODE_MAX_CONTEXT_IMAGES', 20),
+
+    /*
+    |--------------------------------------------------------------------------
     | Permission Mode
     |--------------------------------------------------------------------------
     | Public Claude-style config surface. Hao Code derives internal approval

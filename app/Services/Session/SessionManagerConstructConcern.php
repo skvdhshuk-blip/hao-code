@@ -219,12 +219,28 @@ trait SessionManagerConstructConcern
     /**
      * Record a complete turn (user message → assistant response → tool results).
      */
-    public function recordTurn(array $assistantMessage, array $toolResults): void
+    public function recordTurn(array $assistantMessage, array $toolResults, ?string $userText = null): void
     {
-        $this->recordEntry([
+        $entry = [
             'type' => 'assistant_turn',
             'message' => $assistantMessage,
             'tool_results' => $toolResults,
+        ];
+        if ($userText !== null && $userText !== '') {
+            $entry['user_text'] = $userText;
+        }
+        $this->recordEntry($entry);
+    }
+
+    /** Record a compaction boundary: replacement prefix plus how many trailing messages survived. */
+    public function recordCompaction(array $replacement, int $remainingCount, int $removedCount): void
+    {
+        $this->recordEntry([
+            'type' => 'compaction',
+            'schema_version' => 1,
+            'replacement' => array_values($replacement),
+            'remaining_count' => max(0, $remainingCount),
+            'removed_count' => max(0, $removedCount),
         ]);
     }
 

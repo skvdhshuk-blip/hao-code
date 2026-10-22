@@ -17,5 +17,6 @@ final class ResolvedProviderConfig
         public readonly string $baseUrl,
         public readonly int $maxTokens,
         public readonly int $contextWindow,
+        public readonly ?ModelCapabilities $capabilities = null,
     ) {}
 }

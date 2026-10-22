@@ -19,6 +19,31 @@ trait SessionManagerTestTestRecordTurnStoresAssistantMessageConcern
         $this->assertSame($assistantMessage, $entries[0]['message']);
     }
 
+    public function test_record_compaction_stores_the_boundary_and_replacement(): void
+    {
+        $manager = new SessionManager;
+        $manager->recordUserMessage('one');
+        $manager->recordTurn(['role' => 'assistant', 'content' => 'two'], []);
+        $manager->recordUserMessage('three');
+        $manager->recordCompaction(
+            [['role' => 'user', 'content' => 'summary']],
+            2,
+            1,
+        );
+
+        $entries = $manager->loadSession($manager->getSessionId());
+        $compaction = array_values(array_filter(
+            $entries,
+            static fn (array $entry): bool => ($entry['type'] ?? null) === 'compaction',
+        ));
+
+        $this->assertCount(1, $compaction);
+        $this->assertSame(1, $compaction[0]['schema_version']);
+        $this->assertSame([['role' => 'user', 'content' => 'summary']], $compaction[0]['replacement']);
+        $this->assertSame(2, $compaction[0]['remaining_count']);
+        $this->assertSame(1, $compaction[0]['removed_count']);
+    }
+
     public function test_interrupt_claim_is_single_use_and_fail_closed(): void
     {
         $manager = new SessionManager;

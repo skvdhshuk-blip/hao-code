@@ -11,6 +11,7 @@ class ToolResult
         private readonly ?ToolOutcome $terminalOutcome = null,
         public readonly ?array $data = null,
         public readonly ?string $safeError = null,
+        public readonly ?int $durationMs = null,
     ) {}
 
     public static function success(string $output, ?array $metadata = null, ?array $data = null): self
@@ -57,6 +58,21 @@ class ToolResult
             $this->terminalOutcome,
             $this->data,
             $this->safeError,
+            $this->durationMs,
+        );
+    }
+
+    /** @internal */
+    public function withDuration(?int $durationMs): self
+    {
+        return new self(
+            $this->output,
+            $this->isError,
+            $this->metadata,
+            $this->terminalOutcome,
+            $this->data,
+            $this->safeError,
+            $durationMs,
         );
     }
 
@@ -76,6 +92,7 @@ class ToolResult
             $this->terminalOutcome,
             $this->data,
             $this->safeError,
+            $this->durationMs,
         );
     }
 
@@ -95,6 +112,7 @@ class ToolResult
             'outcome' => $this->outcome()->value,
             'data' => $this->data,
             'safe_error' => $this->safeError,
+            'duration_ms' => $this->durationMs,
         ];
     }
 
@@ -113,6 +131,9 @@ class ToolResult
             : null;
         $data = $value['data'] ?? null;
         $safeError = $value['safe_error'] ?? null;
+        $durationMs = isset($value['duration_ms']) && is_numeric($value['duration_ms'])
+            ? (int) $value['duration_ms']
+            : null;
 
         if (! is_string($output)
             || ! is_bool($isError)
@@ -123,7 +144,7 @@ class ToolResult
             throw new \InvalidArgumentException('Invalid ToolResult IPC payload.');
         }
 
-        return new self($output, $isError, $metadata, $outcome, $data, $safeError);
+        return new self($output, $isError, $metadata, $outcome, $data, $safeError, $durationMs);
     }
 
     /**

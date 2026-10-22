@@ -110,27 +110,28 @@ trait SettingsManagerConstructConcern
             $legacyAllowed ? $this->runtimeDefault('api_base_url') : null,
         ) ?? $defaultBaseUrl;
 
-        $maxTokens = $this->firstNumericValue(
-            $this->runtimeOverrides['max_tokens'] ?? null,
-            $providerConfig['max_tokens'] ?? null,
-            $legacyAllowed ? ($settings['max_tokens'] ?? null) : null,
-            $legacyAllowed ? $this->runtimeDefault('max_tokens') : null,
-        ) ?? self::DEFAULT_MAX_TOKENS;
-        $contextWindow = $this->firstNumericValue(
-            $this->runtimeOverrides['context_window'] ?? null,
-            $providerConfig['context_window'] ?? null,
-            $legacyAllowed ? ($settings['context_window'] ?? null) : null,
-            $this->runtimeDefault('context_window'),
-        );
-        if ($contextWindow === null || $contextWindow <= 0) {
-            $contextWindow = 200000;
-        }
-
         // Kimi's Anthropic-compatible coding endpoint expects its own model name.
         if (str_contains(strtolower(rtrim($baseUrl, '/')), 'api.kimi.com/coding')
             && str_starts_with($model, 'claude-')) {
             $model = 'kimi-for-coding';
         }
+
+        $limits = ModelLimitResolver::resolve(
+            $providerType,
+            $model,
+            $this->firstNumericValue(
+                $this->runtimeOverrides['max_tokens'] ?? null,
+                $providerConfig['max_tokens'] ?? null,
+                $legacyAllowed ? ($settings['max_tokens'] ?? null) : null,
+            ),
+            $this->runtimeDefault('max_tokens'),
+            $this->firstNumericValue(
+                $this->runtimeOverrides['context_window'] ?? null,
+                $providerConfig['context_window'] ?? null,
+                $legacyAllowed ? ($settings['context_window'] ?? null) : null,
+            ),
+            $this->runtimeDefault('context_window'),
+        );
 
         return new ResolvedProviderConfig(
             providerType: $providerType,
@@ -138,8 +139,9 @@ trait SettingsManagerConstructConcern
             apiKey: $apiKey,
             model: $model,
             baseUrl: $baseUrl,
-            maxTokens: $maxTokens,
-            contextWindow: $contextWindow,
+            maxTokens: $limits['max_tokens'],
+            contextWindow: $limits['context_window'],
+            capabilities: $limits['capabilities'],
         );
     }
 

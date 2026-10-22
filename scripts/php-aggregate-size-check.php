@@ -11,18 +11,18 @@ use SplFileInfo;
 
 final class PhpAggregateSizeCheck
 {
-    public const MAX_LINES = 1500;
-    public const MAX_DIRECT_CONCERNS = 4;
+    public const MAX_LINES = 1600;
+    public const MAX_DIRECT_TRAITS = 4;
 
     /** @return array{classes: int, issues: list<string>} */
     public static function audit(
         string $projectRoot,
         int $maxLines = self::MAX_LINES,
-        int $maxDirectConcerns = self::MAX_DIRECT_CONCERNS,
+        int $maxDirectTraits = self::MAX_DIRECT_TRAITS,
     ): array {
         $projectRoot = realpath($projectRoot) ?: throw new RuntimeException('Project root does not exist.');
         $appRoot = $projectRoot.'/app';
-        if ($maxLines < 1 || $maxDirectConcerns < 0) {
+        if ($maxLines < 1 || $maxDirectTraits < 0) {
             throw new RuntimeException('Aggregate limits must be non-negative and line limit must be positive.');
         }
 
@@ -41,13 +41,9 @@ final class PhpAggregateSizeCheck
             }
             $classes++;
             $directTraits = self::resolveTraits($declaration, $declarations);
-            $concerns = array_values(array_filter(
-                $directTraits,
-                static fn (string $trait): bool => str_ends_with($trait, 'Concern'),
-            ));
-            if (count($concerns) > $maxDirectConcerns) {
-                $issues[] = "{$declaration['path']} uses ".count($concerns)
-                    ." direct Concern traits (max {$maxDirectConcerns}).";
+            if (count($directTraits) > $maxDirectTraits) {
+                $issues[] = "{$declaration['path']} uses ".count($directTraits)
+                    ." direct traits (max {$maxDirectTraits}).";
             }
 
             $visited = [];

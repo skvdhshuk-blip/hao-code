@@ -4,6 +4,7 @@ namespace HaoCode\Services\Agent;
 
 use HaoCode\Services\Api\LlmProvider;
 use HaoCode\Services\Cost\CostTracker;
+use HaoCode\Services\Cost\UsageAccumulator;
 use HaoCode\Services\Run\RunEventPhase;
 use HaoCode\Services\Run\RunJournal;
 use HaoCode\Services\Run\RunStatus;
@@ -21,6 +22,8 @@ class QueryEngine
         private readonly ?SettingsManager $settings = null,
         private readonly ?CostTracker $costTracker = null,
         private readonly ?RunJournal $runJournal = null,
+        private readonly ?UsageAccumulator $usageAccumulator = null,
+        private readonly ?string $agentId = null,
     ) {}
 
     /**
@@ -47,6 +50,8 @@ class QueryEngine
         }
 
         $tools = $toolsOverride ?? $this->toolRegistry->toApiTools();
+        $callStartedAt = microtime(true);
+        $firstOutputAt = null;
         $processor = new StreamProcessor();
         $modelAttemptId = 'model_'.bin2hex(random_bytes(12));
         $requestedEvent = $this->runJournal?->record(
@@ -87,6 +92,10 @@ class QueryEngine
                 tools: $tools,
                 shouldAbort: $shouldAbort,
             ) as $event) {
+                if ($firstOutputAt === null
+                    && in_array($event->type, ['content_block_start', 'content_block_delta'], true)) {
+                    $firstOutputAt = microtime(true);
+                }
                 $processor->processEvent($event);
 
                 if ($onTextDelta && $event->type === 'content_block_start') {
@@ -128,8 +137,11 @@ class QueryEngine
                 ]);
             }
 
+            $this->recordModelCall($processor, $callStartedAt, $firstOutputAt);
+
             return $processor;
         } catch (\Throwable $e) {
+            $this->recordModelCall(null, $callStartedAt, $firstOutputAt, $e);
             if ($this->runJournal !== null) {
                 $failedEvent = $this->runJournal->record(
                     RunEventPhase::Model,
@@ -152,6 +164,40 @@ class QueryEngine
             $llmScope?->detach();
             $llmSpan?->end();
         }
+    }
+
+    private function recordModelCall(
+        ?StreamProcessor $processor,
+        float $startedAt,
+        ?float $firstOutputAt,
+        ?\Throwable $error = null,
+    ): void {
+        if ($this->usageAccumulator === null) {
+            return;
+        }
+
+        $endedAt = microtime(true);
+        $firstOutputAt ??= $endedAt;
+        $usage = $processor?->getUsage() ?? [];
+        $call = [
+            'model' => $processor?->getModel() ?? $this->settings?->getModel(),
+            'agent_id' => $this->agentId,
+            'input_tokens' => max(0, (int) ($usage['input_tokens'] ?? 0)),
+            'output_tokens' => max(0, (int) ($usage['output_tokens'] ?? 0)),
+            'cache_read_tokens' => max(0, (int) ($usage['cache_read_input_tokens'] ?? 0)),
+            'cache_creation_tokens' => max(0, (int) ($usage['cache_creation_input_tokens'] ?? 0)),
+            'context_input_tokens' => max(0, (int) ($usage['context_input_tokens'] ?? $usage['input_tokens'] ?? 0)),
+            'context_window' => $this->settings?->getContextWindow(),
+            'wait_ms' => max(0, (int) round(($firstOutputAt - $startedAt) * 1000)),
+            'output_ms' => max(0, (int) round(($endedAt - $firstOutputAt) * 1000)),
+            'total_ms' => max(0, (int) round(($endedAt - $startedAt) * 1000)),
+            'tool_calls' => $processor === null ? 0 : count($processor->getIndexedToolCalls()),
+            'stop_reason' => $processor?->getStopReason(),
+        ];
+        if ($error !== null) {
+            $call['error'] = $error->getMessage();
+        }
+        $this->usageAccumulator->addModelCall($call);
     }
 
     /** @return array{input_tokens: int, output_tokens: int, cache_creation_tokens: int, cache_read_tokens: int} */

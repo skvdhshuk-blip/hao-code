@@ -7,6 +7,7 @@ use HaoCode\Services\Permissions\PermissionMode;
 class SettingsManager
 {
     use SettingsManagerConstructConcern;
+    use SettingsManagerModelCapabilitiesConcern;
     use SettingsManagerGetMemoryStoragePathConcern;
     use SettingsManagerValidateExplicitSecurityModesConcern;
 

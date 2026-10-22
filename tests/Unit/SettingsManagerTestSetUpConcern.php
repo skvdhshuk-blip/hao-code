@@ -302,6 +302,47 @@ trait SettingsManagerTestSetUpConcern
         $this->assertSame(8192, $settings->getMaxTokens());
     }
 
+    public function test_model_catalog_supplies_limits_when_config_leaves_packaged_defaults(): void
+    {
+        config([
+            'haocode.provider_type' => 'openai_chat',
+            'haocode.model' => 'deepseek-chat',
+            'haocode.max_tokens' => 16384,
+            'haocode.context_window' => 200000,
+        ]);
+
+        $settings = new SettingsManager;
+        $settings->set('provider_type', 'openai_chat');
+        $settings->set('model', 'deepseek-chat');
+
+        $resolved = $settings->resolveProviderConfig();
+
+        $this->assertSame(128000, $resolved->contextWindow);
+        $this->assertSame(8192, $resolved->maxTokens);
+        $this->assertSame('deepseek-chat', $resolved->capabilities?->model);
+        $this->assertFalse($settings->supportsImages());
+        $this->assertTrue($settings->supportsTools());
+    }
+
+    public function test_explicit_limits_win_over_model_catalog(): void
+    {
+        config([
+            'haocode.provider_type' => 'openai_chat',
+            'haocode.model' => 'deepseek-chat',
+            'haocode.max_tokens' => 4096,
+            'haocode.context_window' => 65536,
+        ]);
+
+        $settings = new SettingsManager;
+        $settings->set('provider_type', 'openai_chat');
+        $settings->set('model', 'deepseek-chat');
+
+        $resolved = $settings->resolveProviderConfig();
+
+        $this->assertSame(65536, $resolved->contextWindow);
+        $this->assertSame(4096, $resolved->maxTokens);
+    }
+
     public function test_context_window_supports_config_and_runtime_override(): void
     {
         config(['haocode.context_window' => 128000]);

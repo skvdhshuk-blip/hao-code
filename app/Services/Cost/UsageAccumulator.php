@@ -17,6 +17,9 @@ final class UsageAccumulator
     private int $cacheReadTokens = 0;
     private float $cost = 0.0;
 
+    /** @var list<array<string, mixed>> */
+    private array $modelCalls = [];
+
     public function add(
         int $inputTokens,
         int $outputTokens,
@@ -64,6 +67,29 @@ final class UsageAccumulator
         return $this->cost;
     }
 
+    /** @param array<string, mixed> $call */
+    public function addModelCall(array $call): void
+    {
+        $this->modelCalls[] = $call;
+    }
+
+    public function modelCallCount(): int
+    {
+        return count($this->modelCalls);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function getModelCalls(): array
+    {
+        return $this->modelCalls;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function modelCallsSince(int $offset): array
+    {
+        return array_slice($this->modelCalls, max(0, $offset));
+    }
+
     public function reset(): void
     {
         $this->inputTokens = 0;
@@ -71,5 +97,6 @@ final class UsageAccumulator
         $this->cacheCreationTokens = 0;
         $this->cacheReadTokens = 0;
         $this->cost = 0.0;
+        $this->modelCalls = [];
     }
 }

@@ -60,8 +60,11 @@ class MessageHistory
     /**
      * Get messages formatted for the Anthropic API.
      * Adds cache_control breakpoints for prompt caching on the penultimate message.
+     *
+     * @param  int|null  $maxImages  Keep only the most recent N image blocks;
+     *                               null or -1 keeps every image.
      */
-    public function getMessagesForApi(): array
+    public function getMessagesForApi(?int $maxImages = null): array
     {
         $envelopes = array_values(array_filter(
             $this->messages,
@@ -71,12 +74,74 @@ class MessageHistory
             static fn (MessageEnvelope $message): array => $message->message(),
             $envelopes,
         ));
+        if ($maxImages !== null && $maxImages >= 0) {
+            $messages = $this->pruneImages($messages, $maxImages);
+        }
         $penultimate = count($envelopes) >= 3 ? $envelopes[count($envelopes) - 2] : null;
 
         return (new ProviderMessageAdapter)->adapt(
             $messages,
             $penultimate?->cacheStability === MessageEnvelope::CACHE_STABLE,
         );
+    }
+
+    /**
+     * Replace images older than the most recent $maxImages with a text marker.
+     *
+     * The stored history is untouched; this is a request projection, so a host
+     * that later enables a vision model can still recover the original blocks.
+     *
+     * @param  array<int, array<string, mixed>>  $messages
+     * @return array<int, array<string, mixed>>
+     */
+    private function pruneImages(array $messages, int $maxImages): array
+    {
+        $seen = 0;
+        for ($index = count($messages) - 1; $index >= 0; $index--) {
+            $content = $messages[$index]['content'] ?? null;
+            if (! is_array($content)) {
+                continue;
+            }
+            foreach (array_reverse($content, true) as $blockIndex => $block) {
+                if (! is_array($block)) {
+                    continue;
+                }
+                $content[$blockIndex] = $this->pruneImageBlock($block, $seen, $maxImages);
+            }
+            $messages[$index]['content'] = $content;
+        }
+
+        return $messages;
+    }
+
+    /**
+     * @param  array<string, mixed>  $block
+     * @return array<string, mixed>
+     */
+    private function pruneImageBlock(array $block, int &$seen, int $maxImages): array
+    {
+        $type = $block['type'] ?? null;
+        if ($type === 'image') {
+            $seen++;
+            if ($seen > $maxImages) {
+                return [
+                    'type' => 'text',
+                    'text' => '[image omitted: only the most recent '.$maxImages.' images are sent]',
+                ];
+            }
+
+            return $block;
+        }
+
+        if ($type === 'tool_result' && is_array($block['content'] ?? null)) {
+            foreach ($block['content'] as $index => $nested) {
+                if (is_array($nested)) {
+                    $block['content'][$index] = $this->pruneImageBlock($nested, $seen, $maxImages);
+                }
+            }
+        }
+
+        return $block;
     }
 
     /**
