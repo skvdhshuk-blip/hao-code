@@ -8,6 +8,7 @@ use HaoCode\Services\Agent\Runtime\AgentTurnLoop;
 use HaoCode\Services\Agent\Runtime\RevealedTools;
 
 use HaoCode\Sdk\HumanInterrupt;
+use HaoCode\Sdk\RunSteer;
 use HaoCode\Services\Compact\ContextCompactor;
 use HaoCode\Services\Cost\CostTracker;
 use HaoCode\Services\Hooks\HookExecutor;
@@ -100,6 +101,8 @@ class AgentLoop
     /** Model-facing text owed at the next turn boundary (background notices, reminders, plan hand-off). */
     private readonly TurnInjectionQueue $turnInjections;
 
+    private RunSteer $runSteer;
+
     /** Optional end-of-run goal check; null when the run has no configured goal. */
     private ?GoalVerificationPolicy $goalVerifier = null;
 
@@ -158,6 +161,7 @@ class AgentLoop
         $this->repeatedToolFailureDetector = new RepeatedToolFailureDetector;
         $this->finalResponseCoordinator = new AgentFinalResponseCoordinator;
         $this->turnInjections = new TurnInjectionQueue;
+        $this->runSteer = new RunSteer;
         $this->interruptSettlement = new SmartInterruptSettlement(
             $sessionManager,
             $toolOrchestrator,
@@ -174,6 +178,26 @@ class AgentLoop
     public function turnInjections(): TurnInjectionQueue
     {
         return $this->turnInjections;
+    }
+
+    /**
+     * Inbox for messages sent while this run is in progress.
+     *
+     * @internal
+     */
+    public function runSteer(): RunSteer
+    {
+        return $this->runSteer;
+    }
+
+    /**
+     * Replace the inbox so a host can share one object with the loop.
+     *
+     * @internal
+     */
+    public function attachRunSteer(RunSteer $steer): void
+    {
+        $this->runSteer = $steer;
     }
 
     /**

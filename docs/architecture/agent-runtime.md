@@ -122,3 +122,13 @@ Services/Run -> AgentLoop
    `app/Sdk` 的公开 API 后，跑 `php scripts/sdk-bc-check.php --verify`。
 4. 运行 `composer run quality:file-size`、`quality:dependency-direction`、
    `quality:aggregate-size`；全量行为用 `composer test`。
+
+## Steer and queue
+
+A host can hand a running turn more user text through `RunSteer`.
+
+- `steer` stops the current model stream. The partial reply is not replayed.
+- `queue` does not interrupt. It is read only when the model would otherwise stop.
+- Both become their own user message at a safe point: before the next model call, after a tool batch is recorded, or after a text reply.
+- Text is never inserted between a tool call and its tool result. Tool notices still use `TurnInjectionQueue` and stay on the tool-result message.
+

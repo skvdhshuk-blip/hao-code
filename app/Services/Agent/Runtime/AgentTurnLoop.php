@@ -87,6 +87,9 @@ trait AgentTurnLoop
             if ($this->eventPump !== null) {
                 ($this->eventPump)();
             }
+            // A steer that arrived between turns is its own user message,
+            // never a suffix on the previous tool result.
+            $this->absorbSteeredUserText();
             if ($this->isCancellationRequested()) {
                 return AgentRunOutcome::cancelled();
             }
@@ -176,7 +179,12 @@ trait AgentTurnLoop
                     onTextDelta: $onTextDelta,
                     onToolBlockComplete: fn (array $block, int $index) => $this->isCancellationRequested() ? null : $streamingExecutor->onToolBlockReady($block, $index),
                     onThinkingDelta: $onThinkingDelta,
-                    shouldAbort: fn (): bool => $this->cancellationToken->isCancelled(),
+                    shouldAbort: function (): bool {
+                        $this->runSteer->poll();
+
+                        return $this->cancellationToken->isCancelled()
+                            || $this->runSteer->isPreemptRequested();
+                    },
                     toolsOverride: $activeTools,
                     telemetrySystemPrompt: $this->contextBuilder->getTelemetrySystemPrompt(),
                     telemetryMessages: $this->messageHistory->getTelemetryMessagesForApi(),
@@ -216,6 +224,13 @@ trait AgentTurnLoop
 
                 // 6. Check if we need to execute tools
                 if ($toolCalls === []) {
+                    // Preempt drops the partial reply. It is not replayed.
+                    if (! $this->isCancellationRequested() && $this->runSteer->isPreemptRequested()) {
+                        $this->absorbSteeredUserText();
+                        $turnCount--;
+
+                        continue;
+                    }
                     $skipIncompleteAssistantHistory = $retryPolicy
                         ->shouldSkipIncompleteAssistantHistory($assistantMessage);
                     if ($retryPolicy->shouldRetryIncompleteAssistantResponse(
@@ -273,6 +288,13 @@ trait AgentTurnLoop
                         );
                         // Bounded by its own counter, not by maxTurns: a run that is
                         // already at the limit must still get its check.
+                        $turnCount--;
+
+                        continue;
+                    }
+
+                    // Queue waits until the model would otherwise stop.
+                    if ($this->absorbFollowUpUserText()) {
                         $turnCount--;
 
                         continue;
@@ -492,6 +514,10 @@ trait AgentTurnLoop
                 // 9. Record transcript
                 $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults, $persistentInjection);
 
+                // Steer waited for this tool batch. It is the next user message,
+                // not a block inside the tool result.
+                $this->absorbSteeredUserText();
+
                 // 9b. A tool may hand control back to the host (ExitPlanMode in return mode).
                 $requestedTermination = $this->turnInjections->takeTermination();
                 if ($requestedTermination !== null) {
@@ -564,4 +590,35 @@ trait AgentTurnLoop
         );
     }
 
+
+    /**
+     * Take steered text as its own user message. Clears the preempt flag.
+     */
+    private function absorbSteeredUserText(): bool
+    {
+        $this->runSteer->poll();
+        $text = $this->runSteer->drainSteers();
+        $this->runSteer->takePreempt();
+        if ($text === null) {
+            return false;
+        }
+        $this->transcriptLifecycle->recordSyntheticUserMessage($text, $this->messageHistory);
+
+        return true;
+    }
+
+    /**
+     * Take a queued follow-up only when the run would otherwise end.
+     */
+    private function absorbFollowUpUserText(): bool
+    {
+        $steered = $this->absorbSteeredUserText();
+        $this->runSteer->poll();
+        $queued = $this->runSteer->drainQueue();
+        if ($queued !== null) {
+            $this->transcriptLifecycle->recordSyntheticUserMessage($queued, $this->messageHistory);
+        }
+
+        return $steered || $queued !== null;
+    }
 }

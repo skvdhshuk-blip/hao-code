@@ -403,6 +403,11 @@
                 "api": true,
                 "internal": false
             },
+            "attachRunSteer": {
+                "signature": "public function attachRunSteer(HaoCode\\Sdk\\RunSteer $steer) : void",
+                "api": true,
+                "internal": false
+            },
             "close": {
                 "signature": "public function close() : void",
                 "api": true,
@@ -615,6 +620,11 @@
             },
             "streamResumeInterrupt": {
                 "signature": "public static function streamResumeInterrupt(string $sessionId, string $interruptId, array $decisions, ?HaoCode\\Sdk\\HaoCodeConfig $config = null) : Generator",
+                "api": true,
+                "internal": false
+            },
+            "streamSteered": {
+                "signature": "public static function streamSteered(string $prompt, HaoCode\\Sdk\\RunSteer $steer, ?HaoCode\\Sdk\\HaoCodeConfig $config = null) : Generator",
                 "api": true,
                 "internal": false
             },
@@ -1563,6 +1573,11 @@
                 "api": false,
                 "internal": true
             },
+            "runSteer": {
+                "signature": "public function runSteer() : ?HaoCode\\Sdk\\RunSteer",
+                "api": false,
+                "internal": true
+            },
             "toConfig": {
                 "signature": "public function toConfig(HaoCode\\Sdk\\Agent $agent) : HaoCode\\Sdk\\HaoCodeConfig",
                 "api": false,
@@ -1575,6 +1590,11 @@
             },
             "withDurableSession": {
                 "signature": "public function withDurableSession() : self",
+                "api": true,
+                "internal": false
+            },
+            "withRunSteer": {
+                "signature": "public function withRunSteer(HaoCode\\Sdk\\RunSteer $steer) : self",
                 "api": true,
                 "internal": false
             },
@@ -1641,6 +1661,54 @@
                 "internal": false
             }
         }
+    },
+    "HaoCode\\Sdk\\RunSteer": {
+        "kind": "class",
+        "api": true,
+        "internal": false,
+        "methods": {
+            "__construct": {
+                "signature": "public function __construct(?callable $poller = null)",
+                "api": false,
+                "internal": false
+            },
+            "drainQueue": {
+                "signature": "public function drainQueue() : ?string",
+                "api": false,
+                "internal": false
+            },
+            "drainSteers": {
+                "signature": "public function drainSteers() : ?string",
+                "api": false,
+                "internal": false
+            },
+            "isPreemptRequested": {
+                "signature": "public function isPreemptRequested() : bool",
+                "api": false,
+                "internal": false
+            },
+            "poll": {
+                "signature": "public function poll() : void",
+                "api": false,
+                "internal": false
+            },
+            "queue": {
+                "signature": "public function queue(string $text) : void",
+                "api": false,
+                "internal": false
+            },
+            "steer": {
+                "signature": "public function steer(string $text) : void",
+                "api": false,
+                "internal": false
+            },
+            "takePreempt": {
+                "signature": "public function takePreempt() : bool",
+                "api": false,
+                "internal": false
+            }
+        },
+        "properties": []
     },
     "HaoCode\\Sdk\\Runner": {
         "kind": "class",

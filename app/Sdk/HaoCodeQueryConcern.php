@@ -90,6 +90,38 @@ trait HaoCodeQueryConcern
     }
 
     /**
+     * Like {@see stream()}, but the host can steer or queue text while it runs.
+     *
+     * @api
+     *
+     * @return \Generator<int, Message>
+     */
+    public static function streamSteered(string $prompt, RunSteer $steer, ?HaoCodeConfig $config = null): \Generator
+    {
+        $config ??= new HaoCodeConfig(allowedTools: [], ephemeral: true);
+
+        if ($config->sessionId !== null) {
+            $conversation = self::resume($config->sessionId, $config);
+            $conversation->attachRunSteer($steer);
+            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
+
+            return;
+        }
+        if ($config->continueSession) {
+            $conversation = self::continueLatest($config->cwd, $config);
+            $conversation->attachRunSteer($steer);
+            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
+
+            return;
+        }
+
+        $agent = Agent::fromConfig($config);
+        $options = RunOptions::fromConfig($config)->withRunSteer($steer);
+
+        yield from Runner::stream($agent, $prompt, $options);
+    }
+
+    /**
      * A facade-created Conversation is owned by this one-shot stream. Close it
      * before exposing a terminal message because callers commonly retain the
      * Generator at that yield and never advance it again.

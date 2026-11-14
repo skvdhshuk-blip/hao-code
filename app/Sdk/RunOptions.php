@@ -22,6 +22,9 @@ class RunOptions
     /** Legacy resume policy retained only while adapting HaoCodeConfig. @internal */
     private bool $legacyAllowCwdOverride = false;
 
+    /** @internal Shared with the loop for the duration of one run. */
+    private ?RunSteer $runSteer = null;
+
     /**
      * @api
      */
@@ -174,6 +177,25 @@ class RunOptions
     }
 
     /**
+     * Share a steer inbox with the loop this run creates.
+     *
+     * @api
+     */
+    public function withRunSteer(RunSteer $steer): self
+    {
+        $copy = $this->copy($this->toArray());
+        $copy->runSteer = $steer;
+
+        return $copy;
+    }
+
+    /** @internal */
+    public function runSteer(): ?RunSteer
+    {
+        return $this->runSteer;
+    }
+
+    /**
      * Return a new RunOptions with the given working directory.
      *
      * @api
@@ -232,6 +254,7 @@ class RunOptions
     {
         $copy = new self(...$values);
         $copy->legacyAllowCwdOverride = $this->legacyAllowCwdOverride;
+        $copy->runSteer = $this->runSteer;
 
         return $copy;
     }

@@ -65,4 +65,14 @@ class Conversation
             $this->endOperation();
         }
     }
+
+    /**
+     * Share a steer inbox with this conversation's loop.
+     *
+     * @api
+     */
+    public function attachRunSteer(RunSteer $steer): void
+    {
+        $this->loop->attachRunSteer($steer);
+    }
 }

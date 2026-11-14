@@ -106,4 +106,110 @@ trait AgentLoopTestTestTurnInjectionsAreDeliveredAsTrailingTextBlockConcern
             $outcome->terminationReason,
         );
     }
+
+    public function test_a_steer_during_a_tool_is_its_own_user_message_after_the_tool_result(): void
+    {
+        $queryEngine = $this->createMock(QueryEngine::class);
+        $loop = null;
+        $tool = $this->makeTool('noop', function () use (&$loop): ToolResult {
+            $loop->runSteer()->steer('make it blue');
+
+            return ToolResult::success('tool ran');
+        });
+        $loop = $this->makeEarlyExecutionLoop($queryEngine, $tool);
+
+        $followUp = [];
+        $queryCount = 0;
+        $queryEngine->expects($this->exactly(2))
+            ->method('query')
+            ->willReturnCallback(
+                function (...$args) use (&$queryCount, &$followUp): StreamProcessor {
+                    $queryCount++;
+                    if ($queryCount === 1) {
+                        return $this->makeValidToolUseProcessor('noop', 'toolu_steer', []);
+                    }
+                    $followUp = $args[1];
+
+                    return $this->makePlainTextProcessor('recolored');
+                },
+            );
+
+        $this->assertSame('recolored', $loop->run('paint it'));
+
+        $toolMessage = $followUp[count($followUp) - 2];
+        $steerMessage = $followUp[count($followUp) - 1];
+        $this->assertSame('user', $toolMessage['role']);
+        $this->assertSame('tool_result', $toolMessage['content'][0]['type']);
+        $this->assertStringNotContainsString('make it blue', json_encode($toolMessage));
+        $this->assertSame('user', $steerMessage['role']);
+        $this->assertStringContainsString('make it blue', json_encode($steerMessage));
+    }
+
+    public function test_a_queued_message_waits_until_the_model_would_stop(): void
+    {
+        $queryEngine = $this->createMock(QueryEngine::class);
+        $loop = null;
+        $tool = $this->makeTool('noop', function () use (&$loop): ToolResult {
+            $loop->runSteer()->queue('after you finish');
+
+            return ToolResult::success('tool ran');
+        });
+        $loop = $this->makeEarlyExecutionLoop($queryEngine, $tool);
+
+        $second = [];
+        $third = [];
+        $queryCount = 0;
+        $queryEngine->expects($this->exactly(3))
+            ->method('query')
+            ->willReturnCallback(
+                function (...$args) use (&$queryCount, &$second, &$third): StreamProcessor {
+                    $queryCount++;
+                    if ($queryCount === 1) {
+                        return $this->makeValidToolUseProcessor('noop', 'toolu_queue', []);
+                    }
+                    if ($queryCount === 2) {
+                        $second = $args[1];
+
+                        return $this->makePlainTextProcessor('done for now');
+                    }
+                    $third = $args[1];
+
+                    return $this->makePlainTextProcessor('followed up');
+                },
+            );
+
+        $this->assertSame('followed up', $loop->run('start'));
+        $this->assertStringNotContainsString('after you finish', json_encode($second));
+        $this->assertStringContainsString('after you finish', json_encode($third));
+    }
+
+    public function test_a_steer_during_the_model_stream_is_not_replayed_as_the_partial_reply(): void
+    {
+        $queryEngine = $this->createMock(QueryEngine::class);
+        $tool = $this->makeTool('noop', fn (): ToolResult => ToolResult::success('unused'));
+        $loop = $this->makeEarlyExecutionLoop($queryEngine, $tool);
+
+        $second = [];
+        $queryCount = 0;
+        $queryEngine->expects($this->exactly(2))
+            ->method('query')
+            ->willReturnCallback(
+                function (...$args) use (&$queryCount, &$second, $loop): StreamProcessor {
+                    $queryCount++;
+                    if ($queryCount === 1) {
+                        $loop->runSteer()->steer('stop, do this instead');
+
+                        return $this->makePlainTextProcessor('partial answer that must not be replayed');
+                    }
+                    $second = $args[1];
+
+                    return $this->makePlainTextProcessor('did the new thing');
+                },
+            );
+
+        $this->assertSame('did the new thing', $loop->run('paint it'));
+        $encoded = json_encode($second);
+        $this->assertStringContainsString('stop, do this instead', $encoded);
+        $this->assertStringNotContainsString('partial answer that must not be replayed', $encoded);
+    }
 }

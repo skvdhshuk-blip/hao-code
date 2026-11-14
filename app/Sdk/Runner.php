@@ -41,6 +41,7 @@ class Runner
 
         $run = self::createRun($agent, $options);
         $loop = $run->loop;
+        self::attachSteer($loop, $options);
         $stream = null;
 
         try {
@@ -93,6 +94,7 @@ class Runner
 
         $run = self::createRun($agent, $options);
         $loop = $run->loop;
+        self::attachSteer($loop, $options);
         try {
             self::assertImagesSupported($loop, $options->images, $agent->model);
             $userInput = $options->images !== []
@@ -135,6 +137,14 @@ class Runner
             }
         } finally {
             $run->close();
+        }
+    }
+
+    private static function attachSteer(AgentLoop $loop, RunOptions $options): void
+    {
+        $steer = $options->runSteer();
+        if ($steer !== null) {
+            $loop->attachRunSteer($steer);
         }
     }
 
