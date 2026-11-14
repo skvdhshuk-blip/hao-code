@@ -126,6 +126,7 @@ trait ConversationConstructConcern
     public function stream(string $prompt, array $images = []): \Generator
     {
         $this->beginOperation();
+        $stream = null;
         $operationReleased = false;
         $release = function () use (&$operationReleased): void {
             if (! $operationReleased) {
