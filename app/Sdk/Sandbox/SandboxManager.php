@@ -4,6 +4,7 @@ namespace HaoCode\Sdk\Sandbox;
 
 use HaoCode\Sdk\Sandbox\Backends\LocalSandboxBackend;
 use HaoCode\Sdk\Sandbox\Backends\AgentRunSandboxBackend;
+use HaoCode\Sdk\Sandbox\Backends\FlooSandboxBackend;
 use HaoCode\Sdk\Sandbox\Backends\NativeSandboxBackend;
 use HaoCode\Sdk\Sandbox\Backends\TokimoSandboxBackend;
 
@@ -19,6 +20,7 @@ final class SandboxManager
         'native' => NativeSandboxBackend::class,
         'tokimo' => TokimoSandboxBackend::class,
         'agentrun' => AgentRunSandboxBackend::class,
+        'floo' => FlooSandboxBackend::class,
     ];
 
     public static function create(SandboxConfig $config, ?string $localCwd = null): SandboxRuntime

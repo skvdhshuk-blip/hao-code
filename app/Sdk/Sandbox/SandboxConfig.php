@@ -177,6 +177,65 @@ final class SandboxConfig
         );
     }
 
+    /**
+     * Create a Floo-backed remote sandbox.
+     *
+     * The sandbox belongs to one of the org's apps ($app, made on first
+     * use); pass $sandboxId instead to reattach to a live sandbox. The API
+     * key comes from $apiKey or the FLOO_API_KEY environment variable, and
+     * $orgId (or FLOO_ORG_ID) selects the org when the key can act in
+     * more than one. A sandbox this config creates is terminated on close
+     * when $cleanup is 'always'; a reattached sandbox is never terminated.
+     *
+     * @api
+     */
+    public static function floo(
+        string $app = 'hao-code',
+        ?string $sandboxId = null,
+        ?string $apiKey = null,
+        ?string $orgId = null,
+        ?string $endpoint = null,
+        string $mode = 'filesystem',
+        string $sync = 'none',
+        string $remoteCwd = '/workspace',
+        string $cleanup = 'always',
+        int $lifetimeSeconds = 3600,
+        string $size = 'small',
+        string $network = 'blocked',
+        int $timeoutSeconds = 30,
+        array $exclude = [],
+    ): self {
+        if (! in_array($size, ['small', 'medium', 'large'], true)) {
+            throw new \InvalidArgumentException("Unsupported Floo sandbox size: {$size}");
+        }
+        if (! in_array($network, ['blocked', 'allow-all'], true)) {
+            throw new \InvalidArgumentException("Unsupported Floo sandbox network policy: {$network}");
+        }
+        if ($lifetimeSeconds < 1 || $lifetimeSeconds > 86400) {
+            throw new \InvalidArgumentException('Floo sandbox lifetimeSeconds must be between 1 and 86400.');
+        }
+
+        return new self(
+            provider: 'floo',
+            mode: $mode,
+            remoteCwd: $remoteCwd,
+            sync: $sync,
+            cleanup: $cleanup,
+            exclude: $exclude,
+            options: [
+                'app' => $app,
+                'sandboxId' => $sandboxId,
+                'apiKey' => $apiKey,
+                'orgId' => $orgId,
+                'endpoint' => $endpoint,
+                'lifetimeSeconds' => $lifetimeSeconds,
+                'size' => $size,
+                'network' => $network,
+                'timeoutSeconds' => $timeoutSeconds,
+            ],
+        );
+    }
+
     /** @internal */
     public function enablesBash(): bool
     {
