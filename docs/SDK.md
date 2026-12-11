@@ -851,6 +851,7 @@ Choose the backend by the isolation boundary you need:
 | `native()` | macOS and Linux | Lightweight local process isolation through Seatbelt or bubblewrap |
 | `tokimo()` | macOS arm64, Linux amd64/arm64, Windows amd64 | Recommended cross-platform boundary for agent-generated or untrusted shell commands; installed separately on demand |
 | `agentRun()` | Any host with AgentRun access | Remote cloud isolation when commands and files must stay off the PHP host |
+| `floo()` | Any host with Floo access | Remote cloud isolation on Floo sandboxes when commands and files must stay off the PHP host |
 
 For a portable full sandbox, prefer `tokimo()`. Its runner and guest runtime are
 intentionally excluded from the default Composer install; run
@@ -1105,6 +1106,40 @@ wording; sandbox paths remain in the remote namespace so a returned path can be
 passed directly to sandbox `Read`. A bounded Glob result includes an explicit
 notice in its text and retains the machine-visible search metadata. Search
 failures begin with `Glob search failed:` or `Grep search failed:`.
+
+### Floo backend
+
+`SandboxConfig::floo()` uses a [Floo sandbox](https://getfloo.com/sandboxes)
+as a remote filesystem and execution environment. The sandbox belongs to
+one of the org's apps (made on first use); its files live in a workspace
+that needs no machine, and a micro-VM attaches while a command runs. Set
+`FLOO_API_KEY` to a Floo API key, and `FLOO_ORG_ID` when the key can act
+in more than one org. Pass `sandboxId` to reattach to a live sandbox
+instead of creating one; a sandbox this config creates is terminated on
+close when `cleanup` is `'always'` (the default), and a reattached
+sandbox is never terminated. Network access is blocked by default; pass
+`network: 'allow-all'` to opt in.
+
+```php
+use HaoCode\Sdk\Sandbox\SandboxConfig;
+
+$config = new HaoCodeConfig(
+    sandbox: SandboxConfig::floo(
+        app: 'hao-code',
+        mode: 'full',
+        sync: 'upload-cwd',
+        remoteCwd: '/workspace',
+    ),
+    allowedTools: ['Read', 'Write', 'Glob', 'Grep', 'Bash'],
+    permissionMode: 'bypass_permissions', // remote sandbox contains mutations
+);
+```
+
+Floo `Write` returns `metadata['writeSafety'] === 'recheck_only'`, like
+AgentRun: the file API has no conditional-write primitive, so the remote
+bytes are rechecked immediately before the write request. `Glob` and
+`Grep` prune default heavy directories and run through the exec API, so
+search attaches a machine even in `filesystem` mode.
 
 ### Callbacks
 
