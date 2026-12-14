@@ -2,7 +2,8 @@
 
 namespace HaoCode\Services\Agent;
 
-use HaoCode\Services\Api\LlmProvider;
+use HaoAi\Provider\LlmProvider;
+use HaoAi\Usage;
 use HaoCode\Services\Cost\CostTracker;
 use HaoCode\Services\Cost\UsageAccumulator;
 use HaoCode\Services\Run\RunEventPhase;
@@ -51,8 +52,7 @@ class QueryEngine
 
         $tools = $toolsOverride ?? $this->toolRegistry->toApiTools();
         $callStartedAt = microtime(true);
-        $firstOutputAt = null;
-        $processor = new StreamProcessor();
+        $processor = new StreamProcessor($onTextDelta, $onToolBlockComplete, $onThinkingDelta);
         $modelAttemptId = 'model_'.bin2hex(random_bytes(12));
         $requestedEvent = $this->runJournal?->record(
             RunEventPhase::Model,
@@ -66,13 +66,6 @@ class QueryEngine
             ],
             ($this->runJournal?->invocationId() ?? 'invocation').':'.$modelAttemptId.':requested',
         );
-
-        if ($onToolBlockComplete) {
-            $processor->setOnToolBlockComplete($onToolBlockComplete);
-        }
-        if ($onThinkingDelta) {
-            $processor->setOnThinkingDelta($onThinkingDelta);
-        }
 
         $llmSpan = $this->tracer?->startSpan(
             name: 'llm.chat',
@@ -92,25 +85,7 @@ class QueryEngine
                 tools: $tools,
                 shouldAbort: $shouldAbort,
             ) as $event) {
-                if ($firstOutputAt === null
-                    && in_array($event->type, ['content_block_start', 'content_block_delta'], true)) {
-                    $firstOutputAt = microtime(true);
-                }
                 $processor->processEvent($event);
-
-                if ($onTextDelta && $event->type === 'content_block_start') {
-                    $block = $event->data['content_block'] ?? [];
-                    if (($block['type'] ?? '') === 'text'
-                        && is_string($block['text'] ?? null)
-                        && $block['text'] !== '') {
-                        $onTextDelta($block['text']);
-                    }
-                } elseif ($onTextDelta && $event->type === 'content_block_delta') {
-                    $delta = $event->data['delta'] ?? [];
-                    if (($delta['type'] ?? '') === 'text_delta' && isset($delta['text'])) {
-                        $onTextDelta($delta['text']);
-                    }
-                }
             }
 
             if ($llmSpan !== null) {
@@ -124,7 +99,7 @@ class QueryEngine
                         'attempt_id' => $modelAttemptId,
                         'message' => $processor->toAssistantMessage(),
                         'text' => $processor->getAccumulatedText(),
-                        'usage' => $this->runEventUsage($processor->getUsage()),
+                        'usage' => $this->runEventUsage($processor->usage()),
                         'model' => $processor->getModel(),
                         'stop_reason' => $processor->getStopReason(),
                     ],
@@ -137,15 +112,15 @@ class QueryEngine
                 ]);
             }
 
-            $this->recordModelCall($processor, $callStartedAt, $firstOutputAt);
+            $this->recordModelCall($processor, $callStartedAt);
 
             return $processor;
         } catch (\Throwable $e) {
             // An interrupted stream never returns its processor to the loop.
             // Preserve any reported usage, including when a host callback failed.
-            $this->recordModelCall($processor, $callStartedAt, $firstOutputAt, $e);
+            $this->recordModelCall($processor, $callStartedAt, $e);
             if ($processor->getUsage() !== []) {
-                $this->costTracker?->recordResponse($processor->getUsage(), $processor->getModel());
+                $this->costTracker?->recordResponse($processor->usage(), $processor->getModel());
             }
             if ($this->runJournal !== null) {
                 $failedEvent = $this->runJournal->record(
@@ -153,7 +128,7 @@ class QueryEngine
                     'model.failed',
                     [
                         'attempt_id' => $modelAttemptId,
-                        'usage' => $this->runEventUsage($processor->getUsage()),
+                        'usage' => $this->runEventUsage($processor->usage()),
                         'error_class' => $e::class,
                         'error' => $e->getMessage(),
                     ],
@@ -175,7 +150,6 @@ class QueryEngine
     private function recordModelCall(
         StreamProcessor $processor,
         float $startedAt,
-        ?float $firstOutputAt,
         ?\Throwable $error = null,
     ): void {
         if ($this->usageAccumulator === null) {
@@ -183,16 +157,16 @@ class QueryEngine
         }
 
         $endedAt = microtime(true);
-        $firstOutputAt ??= $endedAt;
-        $usage = UsageAccumulator::normalize($processor->getUsage());
+        $firstOutputAt = $processor->firstOutputAt() ?? $endedAt;
+        $usage = $processor->usage();
         $call = [
             'model' => $processor->getModel() ?? $this->settings?->getModel(),
             'agent_id' => $this->agentId,
-            'input_tokens' => $usage['input_tokens'],
-            'output_tokens' => $usage['output_tokens'],
-            'cache_read_tokens' => $usage['cache_read_input_tokens'],
-            'cache_creation_tokens' => $usage['cache_creation_input_tokens'],
-            'context_input_tokens' => $usage['context_input_tokens'],
+            'input_tokens' => $usage->inputTokens,
+            'output_tokens' => $usage->outputTokens,
+            'cache_read_tokens' => $usage->cacheReadTokens,
+            'cache_creation_tokens' => $usage->cacheWriteTokens,
+            'context_input_tokens' => $usage->contextInputTokens,
             'context_window' => $this->settings?->getContextWindow(),
             'wait_ms' => max(0, (int) round(($firstOutputAt - $startedAt) * 1000)),
             'output_ms' => max(0, (int) round(($endedAt - $firstOutputAt) * 1000)),
@@ -207,14 +181,13 @@ class QueryEngine
     }
 
     /** @return array{input_tokens: int, output_tokens: int, cache_creation_tokens: int, cache_read_tokens: int} */
-    private function runEventUsage(array $usage): array
+    private function runEventUsage(Usage $usage): array
     {
-        $usage = UsageAccumulator::normalize($usage);
         return [
-            'input_tokens' => $usage['context_input_tokens'],
-            'output_tokens' => $usage['output_tokens'],
-            'cache_creation_tokens' => $usage['cache_creation_input_tokens'],
-            'cache_read_tokens' => $usage['cache_read_input_tokens'],
+            'input_tokens' => $usage->contextInputTokens,
+            'output_tokens' => $usage->outputTokens,
+            'cache_creation_tokens' => $usage->cacheWriteTokens,
+            'cache_read_tokens' => $usage->cacheReadTokens,
         ];
     }
 
@@ -270,9 +243,9 @@ class QueryEngine
             $tr?->setAttribute($span, 'llm.model_name', $responseModel);
         }
 
-        $usage = $processor->getUsage();
-        $input = (int) ($usage['context_input_tokens'] ?? $usage['input_tokens'] ?? 0);
-        $output = (int) ($usage['output_tokens'] ?? 0);
+        $usage = $processor->usage();
+        $input = $usage->contextInputTokens;
+        $output = $usage->outputTokens;
         $tr?->setAttribute($span, 'llm.token_count.prompt', $input);
         $tr?->setAttribute($span, 'llm.token_count.completion', $output);
         $tr?->setAttribute($span, 'llm.token_count.total', $input + $output);
@@ -283,19 +256,19 @@ class QueryEngine
 
         $tr?->setAttribute($span, 'output.value', $processor->getAccumulatedText());
 
-        $toolBlocks = $processor->getToolUseBlocks();
+        $toolBlocks = array_values($processor->getIndexedToolCalls());
         if ($toolBlocks !== []) {
             $tr?->setAttribute($span, 'llm.output_tool_calls_count', count($toolBlocks));
             foreach (array_slice($toolBlocks, 0, 10) as $index => $block) {
                 $tr?->setAttribute(
                     $span,
                     "llm.output_messages.{$index}.message.tool_calls.0.tool_call.function.name",
-                    (string) ($block['name'] ?? ''),
+                    $block->name,
                 );
                 $tr?->setAttribute(
                     $span,
                     "llm.output_messages.{$index}.message.tool_calls.0.tool_call.function.arguments",
-                    json_encode($block['input'] ?? [], JSON_UNESCAPED_UNICODE) ?: '',
+                    json_encode($block->input, JSON_UNESCAPED_UNICODE) ?: '',
                 );
             }
         }

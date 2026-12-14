@@ -467,7 +467,7 @@ class ContextCompactor
         }
 
         // A ledger failure must propagate, not trigger a free basic summary.
-        $this->costTracker?->recordResponse($processor->getUsage(), $processor->getModel());
+        $this->costTracker?->recordResponse($processor->usage(), $processor->getModel());
         $text = $processor->getAccumulatedText();
 
         return $text !== '' ? $text : null;

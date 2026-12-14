@@ -1,6 +1,6 @@
 # SDK Demo Suite
 
-15 standalone demos covering the main HaoCode SDK capabilities.
+16 demos covering the HaoCode SDK and its standalone packages.
 
 ## Prerequisites
 
@@ -15,7 +15,7 @@ composer install          # from repo root
 | 01–08, 10, 15 | `ANTHROPIC_API_KEY` | — |
 | 07 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_2` (second key for pool) |
 | 09 | — (npx + @modelcontextprotocol/server-filesystem) | — |
-| 13, 16 | — | — |
+| 13, 16, 19 | — | — |
 | 17 | `HAOCODE_QUEUE_DB` and `pdo_sqlite` | `ANTHROPIC_API_KEY` for the consumer |
 | 18 | `FLOO_API_KEY` or `FLOO_KEY` and sandbox access | `FLOO_ORG_ID` |
 | 15 | `ANTHROPIC_API_KEY` | `OPENAI_API_KEY` |
@@ -41,6 +41,7 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 | 16 | `16-goal-verification.php` | Offline invoice check with a PHP verifier and a single revision | — |
 | 17 | `17-queue-worker.php` | Host-owned SQLite queue with a single local consumer | Worker only |
 | 18 | `18-floo-sandbox.php` | Remote file round trip and command execution on Floo, with cleanup | FLOO |
+| 19 | [`19-standalone-agent.php`](19-standalone-agent.php) | Offline order lookup with `hao-agent-core`, `hao-ai` and one PHP tool | — |
 
 ## Running
 
@@ -49,6 +50,9 @@ Demo 18 creates a live Floo sandbox and can consume credits when a Floo key is s
 ```bash
 # Offline demo with development dependencies
 php examples/sdk-suite/16-goal-verification.php
+
+# Offline agent using only the two standalone packages
+php examples/sdk-suite/19-standalone-agent.php
 
 # Single live demo
 php examples/sdk-suite/01-one-shot.php

@@ -8,13 +8,25 @@ turn、tool、context 和 event；宿主组合、持久化和产品策略留在�
 
 ```mermaid
 flowchart LR
-  SDK["app/Sdk<br/>组合根 / 公共 API"] --> Runtime["AgentRuntime<br/>loop / turn / context / tool execution"]
+  SDK["app/Sdk<br/>组合根 / 公共 API"] --> Runtime["AgentLoop / AgentTurnLoop<br/>宿主策略与工具执行"]
+  Runtime --> Core["hao-agent-core<br/>TurnLoop / Inbox"]
+  Runtime --> Query["QueryEngine / StreamingClient"]
+  Query --> AI["hao-ai<br/>模型协议 / 流式事件 / 用量"]
+  Standalone["HaoAgent Core Agent<br/>独立 PHP 应用"] --> Core
+  Standalone -. "可选 HaoAiModel" .-> AI
   Runtime --> Contracts["app/Contracts<br/>Tool / RunTerminationReason"]
   Runtime --> Services["Settings / Session / Run / Cost / Hooks / Telemetry"]
   Runtime --> Tools["app/Tools<br/>built-in tools"]
   Runtime -. "禁止" .-> SDK
 ```
 
+- **`sk-wang/hao-agent-core`** 只依赖 PHP。`HaoAgent\Core\Agent` 和 SDK
+  共用 `HaoAgent\Core\Loop\TurnLoop`。独立应用可以实现 `ModelInterface`，
+  也可以通过 `Bridge\HaoAiModel` 使用 `hao-ai`。
+  独立内核的 JSON 快照只保存已结算的对话与待处理消息。SDK 的审批、工具
+  执行记录和沙箱租约继续由宿主管理，两种恢复入口不能混用。
+- **`sk-wang/hao-ai`** 负责模型请求、流式协议、工具参数解析和用量统计。
+  SDK 通过 `StreamingClient` 选择适配器，保留自己的凭据池和运行时设置。
 - **`app/Services/Agent`**：一次 agent run 的运行时。它可以依赖 Settings、
   Session、Run、Cost、Hooks、Telemetry、ToolRegistry，但不能读取
   `SdkRuntime` 全局容器，也不能调用 `HaoCode` facade。
@@ -34,7 +46,8 @@ app/Services/Agent/
 ├── AgentLoop.php                 # run 生命周期 / 控制面
 ├── AgentLoopBuilder.php          # 组合根（SDK 侧调用）
 ├── Runtime/
-│   ├── AgentTurnLoop.php         # 单轮 ReAct/turn 引擎
+│   ├── AgentTurnLoop.php         # 将 SDK 请求、答复和工具回调交给 TurnLoop
+│   ├── AgentTurnState.php        # 单次运行的重试计数与工具资源
 │   ├── AgentRunSnapshots.php     # snapshot / checkpoint / metrics
 │   ├── AgentLoopToolProjection.php
 │   └── RevealedTools.php
@@ -60,7 +73,9 @@ aggregate's mutable state; an independent piece of state becomes a class.
 | 模块 | 拥有 | 不拥有 |
 |---|---|---|
 | `AgentLoop` | run 生命周期、公开控制面、一次 run 的入口/出口、metrics 门面 | 单轮 ReAct 细节、tool 执行细节、snapshot 编码 |
-| `AgentTurnLoop` | 一轮模型请求、流式收集、工具批次调度、turn 级重试/压缩边界 | durable 存储、公共 API |
+| `HaoAgent\Core\Loop\TurnLoop` | 轮次计数、取消、重试、答复与工具分支、消息投递时机 | SDK 配置、权限、会话存储 |
+| `AgentTurnLoop` | 模型请求、流式收集、答复校验、工具批次调度、重试与压缩策略 | 通用轮次循环、公共 API |
+| `AgentTurnState` | 一次运行的重试计数、当前提示与工具执行器、每次请求后的资源释放 | 跨运行持久化 |
 | `AgentRunSnapshots` | run snapshot / checkpoint 的构建与恢复、token/cost 计数 | tool 执行、prompt 组装 |
 | `AgentLoopToolProjection` | 本轮向模型暴露哪些工具（skill scope、deferred reveal、submit tool） | 工具执行、权限判定 |
 | `AgentRunContext` | 一次 run 的不可变配置与共享资源 | 可变的 loop 状态 |
@@ -74,6 +89,10 @@ aggregate's mutable state; an independent piece of state becomes a class.
 
 ### 当前形态
 
+`AgentLoop::runOutcome()` 和审批恢复后的 `resumeInterruptOutcome()`
+都通过 `runInternal()` 进入同一个 `TurnLoop`。审批中断时由 SDK 保存检查点，
+恢复时先把已审批的工具结果写入历史，再继续请求模型。内核不保存第二份会话。
+
 `AgentTurnLoop`、`AgentRunSnapshots`、`ToolInvocationPipeline`、
 `ToolRunRecorder`、`AbortedToolResults`、`BackgroundAgentCapacity`、
 `BackgroundAgentStateMutator`、`BasicCompactionSummary`、
@@ -81,6 +100,30 @@ aggregate's mutable state; an independent piece of state becomes a class.
 一个领域角色，不再按行数拆分。它们与聚合类共享同一份可变状态，所以优先保持
 trait；当依赖可以显式传参、状态可以抽成 value object 时，再机械地提升为独立
 类，不改变外部 API。
+
+### 模型事件与用量
+
+```mermaid
+flowchart LR
+  Adapter["三种模型协议"] --> Parser["HaoAi StreamProcessor"]
+  Parser --> Event["ModelEvent"]
+  Event --> Client["HaoAi Client"]
+  Client --> Bridge["HaoAiModel"]
+  Bridge --> Core["独立 Agent 的每轮消息与本次用量"]
+  Event --> SDK["SDK StreamProcessor"]
+  SDK --> Callback["文本、思考与工具回调"]
+  Parser --> Usage["HaoAi Usage"]
+  Usage --> Journal["运行记录和追踪"]
+  Usage --> Cost["CostTracker"]
+```
+
+工具参数收齐时按内容块编号发出一次事件。工具完成顺序可以与模型声明的顺序不同。
+SDK 保留编号，由 `StreamingToolExecutor` 判断是否允许提前执行。独立内核收到
+完整回复后再调用工具。`hao-ai` v0.1.0 仍使用原有的三个回调，兼容处理集中在
+SDK 的 `StreamProcessor`。
+
+输入计费使用 `inputTokens`，上下文占用使用 `contextInputTokens`。恢复会话后
+每次调用只计入新请求，历史消息保留原有用量。
 
 ### 命名规则
 
@@ -125,7 +168,9 @@ Services/Run -> AgentLoop
 
 ## Steer and queue
 
-A host can hand a running turn more user text through `RunSteer`.
+A host can hand a running turn more user text through `RunSteer`. It implements
+the core `Inbox` contract. Both the SDK and the standalone agent use
+`QueuesMessages` to hold pending input and `TurnLoop` to deliver it.
 
 - `steer` stops the current model stream. The partial reply is not replayed.
 - `queue` does not interrupt. It is read only when the model would otherwise stop.

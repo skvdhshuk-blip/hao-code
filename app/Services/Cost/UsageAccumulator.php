@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace HaoCode\Services\Cost;
 
+use HaoAi\Usage;
+
 /**
  * Shared mutable token counters for a root run and nested AgentAsTool children.
  *
@@ -30,37 +32,7 @@ final class UsageAccumulator
      */
     public static function normalize(array $usage): array
     {
-        $input = self::nonNegativeUsageCount($usage['input_tokens'] ?? null) ?? 0;
-        $contextInput = self::nonNegativeUsageCount($usage['context_input_tokens'] ?? null) ?? $input;
-
-        return [
-            'input_tokens' => $input,
-            'context_input_tokens' => $contextInput,
-            'output_tokens' => self::nonNegativeUsageCount($usage['output_tokens'] ?? null) ?? 0,
-            'cache_creation_input_tokens' => self::nonNegativeUsageCount(
-                $usage['cache_creation_input_tokens'] ?? null,
-            ) ?? 0,
-            'cache_read_input_tokens' => self::nonNegativeUsageCount(
-                $usage['cache_read_input_tokens'] ?? null,
-            ) ?? 0,
-        ];
-    }
-
-    private static function nonNegativeUsageCount(mixed $value): ?int
-    {
-        if (is_int($value)) {
-            return $value >= 0 ? $value : null;
-        }
-        if (is_float($value)) {
-            return is_finite($value) && $value >= 0 ? (int) $value : null;
-        }
-        if (is_string($value) && is_numeric($value)) {
-            $number = (float) $value;
-
-            return is_finite($number) && $number >= 0 ? (int) $number : null;
-        }
-
-        return null;
+        return Usage::fromArray($usage)->toArray();
     }
 
     public function add(

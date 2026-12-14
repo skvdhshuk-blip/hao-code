@@ -83,7 +83,7 @@ final class AgentFinalResponseCoordinator
                 telemetrySystemPrompt: $contextBuilder->getTelemetrySystemPrompt(),
                 telemetryMessages: $history->getTelemetryMessagesForApi(),
             );
-            $input = $costTracker->recordResponse($processor->getUsage(), $processor->getModel());
+            $input = $costTracker->recordResponse($processor->usage(), $processor->getModel());
             if ($isCancelled()) {
                 return AgentRunOutcome::cancelled();
             }

@@ -2,9 +2,10 @@
 
 namespace HaoCode\Services\Settings;
 
+use HaoAi\Provider\ProviderSettings;
 use HaoCode\Services\Permissions\PermissionMode;
 
-class SettingsManager
+class SettingsManager implements ProviderSettings
 {
     use SettingsManagerConstructConcern;
     use SettingsManagerModelCapabilitiesConcern;

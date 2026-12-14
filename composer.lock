@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "46763164c24673a047a7986571622f7e",
+    "content-hash": "ff54e002e343c14be8af645036711309",
     "packages": [
         {
             "name": "brick/math",
@@ -1332,6 +1332,110 @@
                 "source": "https://github.com/ramsey/uuid/tree/4.9.2"
             },
             "time": "2025-12-14T04:43:48+00:00"
+        },
+        {
+            "name": "sk-wang/hao-agent-core",
+            "version": "v0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/skvdhshuk-blip/hao-agent-core.git",
+                "reference": "5fc9e087ff7658ac78c97c63b3efead917321855"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-agent-core/zipball/5fc9e087ff7658ac78c97c63b3efead917321855",
+                "reference": "5fc9e087ff7658ac78c97c63b3efead917321855",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.1"
+            },
+            "require-dev": {
+                "phpunit/phpunit": "^10.5 || ^11.5"
+            },
+            "suggest": {
+                "sk-wang/hao-ai": "Add model providers for the optional HaoAiModel bridge (^0.2)."
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-main": "0.2.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "HaoAgent\\Core\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "A dependency-free PHP agent loop with tools, streaming, steering and cancellation.",
+            "homepage": "https://github.com/skvdhshuk-blip/hao-agent-core",
+            "keywords": [
+                "Agent",
+                "agent-loop",
+                "ai",
+                "streaming",
+                "tool-calling"
+            ],
+            "support": {
+                "issues": "https://github.com/skvdhshuk-blip/hao-agent-core/issues",
+                "source": "https://github.com/skvdhshuk-blip/hao-agent-core"
+            },
+            "time": "2026-12-14T09:44:01+00:00"
+        },
+        {
+            "name": "sk-wang/hao-ai",
+            "version": "v0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/skvdhshuk-blip/hao-ai.git",
+                "reference": "498cd459328740ee7bb50c01bf58dc0f4a8acbe3"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-ai/zipball/498cd459328740ee7bb50c01bf58dc0f4a8acbe3",
+                "reference": "498cd459328740ee7bb50c01bf58dc0f4a8acbe3",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.1",
+                "symfony/http-client": "^6.4 || ^7.0 || ^8.0"
+            },
+            "require-dev": {
+                "phpunit/phpunit": "^10.5 || ^11.5"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-main": "0.2.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "HaoAi\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "Streaming model client for Anthropic, OpenAI Responses and Chat Completions in PHP.",
+            "homepage": "https://github.com/skvdhshuk-blip/hao-ai",
+            "keywords": [
+                "ai",
+                "anthropic",
+                "llm",
+                "openai",
+                "streaming"
+            ],
+            "support": {
+                "issues": "https://github.com/skvdhshuk-blip/hao-ai/issues",
+                "source": "https://github.com/skvdhshuk-blip/hao-ai"
+            },
+            "time": "2026-12-14T09:43:55+00:00"
         },
         {
             "name": "swaggest/json-diff",

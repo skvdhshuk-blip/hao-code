@@ -216,7 +216,7 @@ trait AgentLoopTestTestRestoreRunSnapshotRestoresCostAndUsageTotalsConcern
 
     public function test_run_returns_aborted_when_query_is_interrupted_mid_turn(): void
     {
-        $processor = $this->createMock(StreamProcessor::class);
+        $processor = new StreamProcessor;
         $capturedShouldAbort = null;
 
         $qe = $this->createMock(QueryEngine::class);

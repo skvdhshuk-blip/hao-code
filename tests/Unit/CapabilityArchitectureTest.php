@@ -10,7 +10,7 @@ final class CapabilityArchitectureTest extends TestCase
 {
     public function test_provider_capability_package_does_not_depend_on_sdk_layer(): void
     {
-        $directory = dirname(__DIR__, 2).'/app/Services/Api/Capability';
+        $directory = dirname((new \ReflectionClass(\HaoAi\Capability\ProviderCapabilityRegistry::class))->getFileName());
         $paths = glob($directory.'/*.php') ?: [];
 
         $this->assertNotSame([], $paths);
@@ -35,7 +35,7 @@ final class CapabilityArchitectureTest extends TestCase
                 basename($path).' must stay independent from the SDK layer.',
             );
 
-            $className = 'HaoCode\\Services\\Api\\Capability\\'.basename($path, '.php');
+            $className = 'HaoAi\\Capability\\'.basename($path, '.php');
             $reflection = new \ReflectionClass($className);
             $referencedTypes = [];
 

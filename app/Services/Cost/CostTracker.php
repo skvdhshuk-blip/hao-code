@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Cost;
 
+use HaoAi\Usage;
 use HaoCode\Services\Settings\ModelCatalog;
 
 /**
@@ -109,19 +110,21 @@ class CostTracker
     }
 
     /** Record all responses, including compaction and the final no-tools answer. */
-    public function recordResponse(array $usage, ?string $model): int
+    public function recordResponse(array|Usage $usage, ?string $model): int
     {
-        $usage = UsageAccumulator::normalize($usage);
-        $input = $usage['context_input_tokens'];
-        $output = $usage['output_tokens'];
-        $write = $usage['cache_creation_input_tokens'];
-        $read = $usage['cache_read_input_tokens'];
+        if (is_array($usage)) {
+            $usage = Usage::fromArray($usage);
+        }
+        $input = $usage->contextInputTokens;
+        $output = $usage->outputTokens;
+        $write = $usage->cacheWriteTokens;
+        $read = $usage->cacheReadTokens;
         $this->localUsage->add($input, $output, $write, $read);
         $this->usageAccumulator?->add($input, $output, $write, $read);
         if ($model !== null) {
             $this->setResponseModel($model);
         }
-        $this->addUsage($usage['input_tokens'], $output, $write, $read);
+        $this->recordCost($usage);
 
         return $input;
     }
@@ -131,17 +134,15 @@ class CostTracker
      */
     public function addUsage(int $inputTokens, int $outputTokens, int $cacheWriteTokens = 0, int $cacheReadTokens = 0): void
     {
-        $pricing = $this->getPricing();
-        if ($pricing === null) {
+        $this->recordCost(new Usage($inputTokens, $outputTokens, $cacheWriteTokens, $cacheReadTokens));
+    }
+
+    private function recordCost(Usage $usage): void
+    {
+        $cost = $usage->estimatedCost($this->providerType, $this->currentModel);
+        if ($cost === null) {
             return;
         }
-
-        $cost = (
-            $inputTokens * $pricing['input'] +
-            $outputTokens * $pricing['output'] +
-            $cacheWriteTokens * $pricing['cache_write'] +
-            $cacheReadTokens * $pricing['cache_read']
-        ) / 1_000_000;
 
         $this->totalCost += $cost;
         $this->usageAccumulator?->addCost($cost);

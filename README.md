@@ -34,6 +34,21 @@ your Composer constraint.
 This installs the PHP SDK only. It does not download Tokimo or any native
 sandbox binaries.
 
+### Standalone packages
+
+The SDK uses two smaller libraries. You can also install either one
+directly in a PHP application.
+
+| What you need | Composer package | PHP entry point |
+| --- | --- | --- |
+| Model calls, streaming, tool requests and token counts | [sk-wang/hao-ai](https://packagist.org/packages/sk-wang/hao-ai) | `HaoAi\Client` |
+| An in-memory agent with your own model and PHP tools | [sk-wang/hao-agent-core](https://packagist.org/packages/sk-wang/hao-agent-core) | `HaoAgent\Core\Agent` |
+| Built-in coding tools, permissions, sandboxing and resumable sessions | [sk-wang/hao-code](https://packagist.org/packages/sk-wang/hao-code) | `HaoCode\Sdk\HaoCode` |
+
+The core requires only PHP. To connect it to a model through `hao-ai`, see
+[Standalone packages](docs/SDK.md#standalone-packages) and the
+[offline order lookup](examples/sdk-suite/19-standalone-agent.php).
+
 ### Optional Tokimo sandbox
 
 Install the optional cross-platform sandbox now or at any later time:
@@ -1100,6 +1115,11 @@ not a substitute for a responsibility boundary.
 ## Version
 
 Published versions are identified by Git tags and Packagist.
+
+- `v2.1.0` — Shares the agent loop with `hao-agent-core` and model clients
+  with `hao-ai`. Existing SDK imports stay the same. Use the
+  [standalone packages](docs/SDK.md#standalone-packages) for model streaming
+  or a PHP-only agent with per-turn usage and JSON conversation snapshots.
 
 - `v2.0.1` — Adds the optional [Floo sandbox](docs/SDK.md#floo-backend).
   File and shell tools share one remote workspace. Resuming an approval

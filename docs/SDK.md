@@ -2,8 +2,8 @@
 
 Use hao-code as a framework-free PHP library to embed an AI coding agent in your application.
 
-This document describes the `v1.21.0` source line. Published package versions
-are identified by Git tags and Packagist.
+This guide follows the source checkout. For a published version, use the
+guide at its Git tag.
 
 ```bash
 composer require sk-wang/hao-code
@@ -25,6 +25,7 @@ For `openai` and `openai_chat`, `OPENAI_API_KEY` is used when no explicit
 ## Table of Contents
 
 - [Quick Start](#quick-start)
+- [Standalone packages](#standalone-packages)
 - [Agent & Runner](#agent--runner)
 - [Requirements](#requirements)
 - [HaoCode API Reference](#haocode-api-reference)
@@ -93,6 +94,66 @@ Runnable examples:
   tools, skills, callbacks, and abort wiring
 
 ---
+
+## Standalone packages
+
+Since v2.1.0, the SDK uses the turn loop from
+[hao-agent-core](https://packagist.org/packages/sk-wang/hao-agent-core)
+and the model adapters from [hao-ai](https://packagist.org/packages/sk-wang/hao-ai).
+Applications that use the SDK can keep their existing `HaoCode\Sdk` imports.
+
+For a standalone agent with provider support, install both libraries.
+
+```bash
+composer require sk-wang/hao-agent-core:^0.2 sk-wang/hao-ai:^0.2
+```
+
+```php
+use HaoAgent\Core\Agent;
+use HaoAgent\Core\Bridge\HaoAiModel;
+use HaoAi\Client;
+
+require 'vendor/autoload.php';
+
+$client = new Client(
+    provider: 'openai',
+    model: (string) getenv('HAO_AI_MODEL'),
+    apiKey: (string) getenv('OPENAI_API_KEY'),
+);
+$agent = new Agent(model: new HaoAiModel($client));
+echo $agent->run('Explain a MySQL index in one sentence.')->text;
+```
+
+- For model calls alone, install only `sk-wang/hao-ai` and call
+  `$client->complete()` or `$client->stream()` with a prompt.
+- With your own `HaoAgent\Core\ModelInterface` implementation, install only
+  `sk-wang/hao-agent-core`. Its `Agent` keeps history in memory. Register
+  PHP callbacks with `HaoAgent\Core\Tool::make()`. Your application controls
+  which callbacks run and what resources they can access.
+- For built-in tools, `SdkTool`, permissions, sandboxing or durable approval
+  and resume, use `HaoCode\Sdk\Agent` with `Runner` as described below.
+
+Run [the standalone order lookup](../examples/sdk-suite/19-standalone-agent.php)
+with `php examples/sdk-suite/19-standalone-agent.php` from this checkout.
+It exercises a two-turn tool call using local responses and needs no API key.
+
+### Standalone conversations across PHP requests
+
+The following methods require `hao-agent-core` v0.2.0 or later. The SDK can
+also run with the v0.1 series if your application pins those versions.
+
+1. Read `$event->message->usage` on `turn_end` for that reply, or
+   `$result->usage` for the current run. A new run starts with fresh counters.
+2. Save `$agent->snapshot()` as JSON after the run finishes. Store it on the
+   server under the authenticated user's conversation id.
+3. Build a fresh `HaoAgent\Core\Agent` with the model, tools and permissions
+   for the next request, then call `$agent->restore($json)`.
+4. Use `run($nextPrompt)` for a new question. Use `continue()` for pending input
+   or a turn limit after a completed tool batch.
+
+A snapshot includes conversation content and tool results. The application
+owns storage and concurrent access. For approval checkpoints, recovery after
+process failure and sandbox leases, use the SDK's session and run APIs.
 
 ## Agent & Runner
 
