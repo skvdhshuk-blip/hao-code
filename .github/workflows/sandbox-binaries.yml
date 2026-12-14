@@ -102,7 +102,8 @@ jobs:
           mkdir -p dist
           cp "${{ matrix.source }}" "dist/${{ matrix.artifact }}"
           chmod 0755 "dist/${{ matrix.artifact }}"
-          shasum -a 256 "dist/${{ matrix.artifact }}" > "dist/${{ matrix.artifact }}.sha256"
+          cd dist
+          shasum -a 256 "${{ matrix.artifact }}" > "${{ matrix.artifact }}.sha256"
 
       - name: Stage Windows runner
         if: runner.os == 'Windows'
