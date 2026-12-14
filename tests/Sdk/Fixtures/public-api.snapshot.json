@@ -1837,6 +1837,89 @@
         },
         "properties": []
     },
+    "HaoCode\\Sdk\\Sandbox\\Backends\\FlooSandboxBackend": {
+        "kind": "class",
+        "api": true,
+        "internal": false,
+        "methods": {
+            "__construct": {
+                "signature": "public function __construct(HaoCode\\Sdk\\Sandbox\\SandboxConfig $config, ?HaoCode\\Sdk\\Sandbox\\Floo\\FlooClient $client = null)",
+                "api": false,
+                "internal": false
+            },
+            "close": {
+                "signature": "public function close() : void",
+                "api": false,
+                "internal": false
+            },
+            "delete": {
+                "signature": "public function delete(string $path) : void",
+                "api": false,
+                "internal": false
+            },
+            "detach": {
+                "signature": "public function detach() : void",
+                "api": false,
+                "internal": true
+            },
+            "download": {
+                "signature": "public function download(string $remotePath, string $localPath) : void",
+                "api": false,
+                "internal": false
+            },
+            "exec": {
+                "signature": "public function exec(string $command, ?string $cwd = null, int $timeoutMs = 120000, ?callable $shouldAbort = null) : array",
+                "api": false,
+                "internal": false
+            },
+            "exportLease": {
+                "signature": "public function exportLease() : array",
+                "api": false,
+                "internal": true
+            },
+            "glob": {
+                "signature": "public function glob(string $pattern, ?string $path = null) : array",
+                "api": false,
+                "internal": false
+            },
+            "grep": {
+                "signature": "public function grep(string $pattern, ?string $path = null, ?string $glob = null, bool $caseInsensitive = false, int $limit = 250) : array",
+                "api": false,
+                "internal": false
+            },
+            "list": {
+                "signature": "public function list(string $path) : array",
+                "api": false,
+                "internal": false
+            },
+            "readFile": {
+                "signature": "public function readFile(string $path) : string",
+                "api": false,
+                "internal": false
+            },
+            "rootLabel": {
+                "signature": "public function rootLabel() : string",
+                "api": false,
+                "internal": false
+            },
+            "stat": {
+                "signature": "public function stat(string $path) : array",
+                "api": false,
+                "internal": false
+            },
+            "upload": {
+                "signature": "public function upload(string $localPath, string $remotePath) : void",
+                "api": false,
+                "internal": false
+            },
+            "writeFile": {
+                "signature": "public function writeFile(string $path, string $content) : void",
+                "api": false,
+                "internal": false
+            }
+        },
+        "properties": []
+    },
     "HaoCode\\Sdk\\Sandbox\\Backends\\LocalSandboxBackend": {
         "kind": "class",
         "api": true,
@@ -2012,6 +2095,11 @@
                 "signature": "public function enablesBash() : bool",
                 "api": false,
                 "internal": true
+            },
+            "floo": {
+                "signature": "public static function floo(string $app = \"hao-code\", ?string $sandboxId = null, ?string $apiKey = null, ?string $orgId = null, ?string $endpoint = null, string $mode = \"filesystem\", string $sync = \"none\", string $remoteCwd = \"/workspace\", string $cleanup = \"always\", int $lifetimeSeconds = 3600, string $size = \"small\", string $network = \"blocked\", int $timeoutSeconds = 30, array $exclude = []) : self",
+                "api": true,
+                "internal": false
             },
             "local": {
                 "signature": "public static function local(string $mode = \"filesystem\", string $sync = \"none\", string $remoteCwd = \"/workspace\", string $cleanup = \"never\", ?string $root = null, array $exclude = []) : self",

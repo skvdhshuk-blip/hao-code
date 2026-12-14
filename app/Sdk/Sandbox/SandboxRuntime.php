@@ -107,6 +107,23 @@ final class SandboxRuntime
         $options = array_merge($leaseOptions, $callerOptions);
 
         // Identity fields win over caller for reattach.
+        if ($provider === 'floo') {
+            $sandboxId = $identity['sandbox_id'] ?? $leaseOptions['sandboxId'] ?? null;
+            if (! is_string($sandboxId) || trim($sandboxId) === '') {
+                throw new \RuntimeException('Floo lease is missing the resolved sandbox_id.');
+            }
+            // An existing workspace must not receive a second copy of the host
+            // project. Only the caller may select where its API key is sent.
+            $sync = 'none';
+            if (($lease['mode'] ?? 'filesystem') === 'filesystem') {
+                $mode = 'filesystem';
+            }
+            $options = ['sandboxId' => $sandboxId, 'network' => $leaseOptions['network'] ?? 'blocked'] + $callerOptions;
+            if (($leaseOptions['network'] ?? null) === 'allow-all' && ($callerOptions['network'] ?? null) === 'blocked') {
+                throw new \RuntimeException('Floo cannot change the network policy of a running sandbox.');
+            }
+        }
+
         if ($provider === 'agentrun') {
             $sandboxId = $identity['sandbox_id']
                 ?? $leaseOptions['sandboxId']

@@ -1,6 +1,6 @@
 # SDK Demo Suite
 
-14 standalone demos covering the main HaoCode SDK capabilities.
+15 standalone demos covering the main HaoCode SDK capabilities.
 
 ## Prerequisites
 
@@ -17,6 +17,7 @@ composer install          # from repo root
 | 09 | — (npx + @modelcontextprotocol/server-filesystem) | — |
 | 13, 16 | — | — |
 | 17 | `HAOCODE_QUEUE_DB` and `pdo_sqlite` | `ANTHROPIC_API_KEY` for the consumer |
+| 18 | `FLOO_API_KEY` or `FLOO_KEY` and sandbox access | `FLOO_ORG_ID` |
 | 15 | `ANTHROPIC_API_KEY` | `OPENAI_API_KEY` |
 
 All demos print `[skip]` to stderr and exit 0 when required env is absent.
@@ -39,8 +40,11 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 | 15 | `15-provider-matrix.php` | Cross-provider alignment (anthropic/openai/openai_chat) | ANTHROPIC |
 | 16 | `16-goal-verification.php` | Offline invoice check with a PHP verifier and a single revision | — |
 | 17 | `17-queue-worker.php` | Host-owned SQLite queue with a single local consumer | Worker only |
+| 18 | `18-floo-sandbox.php` | Remote file round trip and command execution on Floo, with cleanup | FLOO |
 
 ## Running
+
+Demo 18 creates a live Floo sandbox and can consume credits when a Floo key is set.
 
 ```bash
 # Offline demo with development dependencies

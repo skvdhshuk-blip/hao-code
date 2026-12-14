@@ -165,7 +165,7 @@ parent report.
 | Agent execution | One-shot queries, streaming responses, multi-turn conversations, session resume, durable human approval |
 | Providers | Anthropic, OpenAI Responses API, OpenAI Chat Completions-compatible gateways |
 | Tools | Built-in file, search, patch, shell, web, MCP, task, team, memory, and planning tools, plus custom PHP tools |
-| Sandbox | Local workspace, OS-native isolation, optional Tokimo runners, or Alibaba Cloud AgentRun for sandbox-scoped file and shell tools |
+| Sandbox | Local workspace, OS-native isolation, optional Tokimo runners, Alibaba Cloud AgentRun, or Floo for sandbox-scoped file and shell tools |
 | Skills | Prompt-packaged domain guidance through `SdkSkill` |
 | Structured output | JSON schema guided responses via `HaoCode::structured()` |
 | Multimodal input | Image input via file path, URL, data URI, or pre-built blocks in `query()`, `stream()`, and `Conversation::send()` |
@@ -312,9 +312,9 @@ sandbox mode; it does not require unavailable host-only tools or `Bash` in
 
 Overwriting an existing sandbox file also requires a complete current `Read`.
 Local, native, and Tokimo backends compare the receipt while publishing the
-replacement atomically. AgentRun rechecks the remote bytes immediately before
-writing, but its file API has no conditional-write primitive, so that remote
-check cannot eliminate a concurrent change between the check and write.
+replacement atomically. AgentRun and Floo recheck the remote bytes immediately
+before writing. Their file APIs cannot prevent a concurrent change between
+the check and the write.
 
 The read-before-write receipt is committed only when the current model tool
 batch becomes visible to the model. A `Read` and a `Write`/`Edit` in the same
@@ -324,7 +324,7 @@ Host and sandbox text reads share the same bounds: offset up to 1,000,000,
 limit up to 10,000 lines, and at most 1,000,000 bytes for one line or the
 rendered result.
 
-AgentRun `Write` results expose `metadata['writeSafety'] === 'recheck_only'`
+AgentRun and Floo `Write` results expose `metadata['writeSafety'] === 'recheck_only'`
 and `metadata['conditionalWrite'] === false`. Local, Native, and Tokimo writes
 use the stronger conditional revision-aware path.
 
@@ -336,8 +336,9 @@ Choose the backend by the isolation boundary you need:
 | `native()` | macOS and Linux | Lightweight local process isolation through Seatbelt or bubblewrap |
 | `tokimo()` | macOS arm64, Linux amd64/arm64, Windows amd64 | Recommended cross-platform boundary for agent-generated or untrusted shell commands; installed separately on demand |
 | `agentRun()` | Any host with AgentRun access | Remote cloud isolation when commands and files must stay off the PHP host |
+| `floo()` | Any host with Floo sandbox access | Remote file operations and on-demand command execution in a Floo workspace |
 
-Sandbox `Bash` captures at most 100,000 bytes. Native, Tokimo, and AgentRun
+Sandbox `Bash` captures at most 100,000 bytes. Native, Tokimo, AgentRun, and Floo
 apply that bound independently to stdout and stderr; Local uses one shared budget
 across both streams. `outputLimited` uses exit code `1`, timeout uses `124`, and
 abort uses `130`; normal sandbox Bash execution metadata includes all three
@@ -487,6 +488,27 @@ Sandbox `Glob` keeps the host heading and emits an explicit bounded-result
 notice; sandbox paths stay in the remote namespace so they can be passed to
 sandbox `Read`. Search failures use `Glob search failed:` and `Grep search
 failed:` prefixes.
+
+### Floo remote sandbox
+
+Set `FLOO_API_KEY` and, for a key with access to multiple organizations,
+`FLOO_ORG_ID`. This example starts with an empty workspace and keeps the
+host project on your machine. New sandboxes block outbound network access
+by default.
+
+```php
+use HaoCode\Sdk\HaoCodeConfig;
+use HaoCode\Sdk\Sandbox\SandboxConfig;
+
+$config = new HaoCodeConfig(
+    sandbox: SandboxConfig::floo(app: 'hao-code', mode: 'full'),
+    allowedTools: ['Read', 'Write', 'Glob', 'Grep', 'Bash'],
+);
+```
+
+Floo can charge for remote resources. See the [Floo guide](docs/SDK.md#floo-backend)
+for cleanup, reattachment, and file sync. To try a file round trip without a
+model key, run `php examples/sdk-suite/18-floo-sandbox.php`.
 
 ## Streaming
 
@@ -1009,6 +1031,7 @@ application-owned store.
 | `examples/support-ops-agent.php` | End-to-end support operations agent |
 | `examples/weather-agent.php` | Custom tool example |
 | `examples/sdk-suite/17-queue-worker.php` | Optional [single-machine SQLite consumer](examples/sdk-suite/README.md#single-machine-queue) with explicit recovery of unknown outcomes |
+| `examples/sdk-suite/18-floo-sandbox.php` | Write a file on Floo, read it from a remote command, and close the sandbox |
 | `examples/sdk-suite/` | Focused examples for query, streaming, conversation, structured output, abort, credential pools, patching, MCP, and provider matrix |
 
 ## Built-in Web Search

@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk\Sandbox\Tools;
 
+use HaoCode\Sdk\Sandbox\Backends\FlooSandboxBackend;
 use HaoCode\Sdk\Sandbox\SandboxSearchMetadata;
 use HaoCode\Sdk\Sandbox\SandboxRuntime;
 use HaoCode\Tools\BaseTool;
@@ -10,6 +11,14 @@ use HaoCode\Tools\ToolUseContext;
 abstract class SandboxTool extends BaseTool
 {
     public function __construct(protected readonly SandboxRuntime $runtime) {}
+
+    public function isConcurrencySafe(array $input): bool
+    {
+        // Floo creates its sandbox lazily. Forking a read can allocate a
+        // separate workspace that the parent never sees or terminates.
+        return ! ($this->runtime->backend instanceof FlooSandboxBackend)
+            && parent::isConcurrencySafe($input);
+    }
 
     protected function resolveRemotePath(string $path, ToolUseContext $context): string
     {
