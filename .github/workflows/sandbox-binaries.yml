@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             artifact: haocode-sandbox-darwin-arm64
             rust_target: aarch64-apple-darwin
             build_target: aarch64-apple-darwin
