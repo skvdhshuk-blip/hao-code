@@ -162,8 +162,8 @@ state that only a durable conversation holds.
 - Windows Virtual Machine Platform plus the downloaded SYSTEM service for `SandboxConfig::tokimo()`
 - SQLite/PDO SQLite plus `pcntl` and `posix` only when embedding the optional cron daemon services
 
-The basic SDK, local filesystem sandbox, and remote AgentRun backend do not
-require the optional process or SQLite extensions.
+The basic SDK, local filesystem sandbox, and the AgentRun and Floo backends
+work without the optional process and SQLite extensions.
 
 ### Optional Tokimo sandbox installation
 
@@ -834,12 +834,11 @@ with a sandbox-scoped shell.
 
 Sandbox `Write` requires a complete current `Read` before overwriting an
 existing file. Local, native, and Tokimo backends perform the comparison inside
-their atomic publish path. AgentRun rechecks the remote bytes immediately before
-its write request, but its file API does not expose a conditional-write
-primitive; a concurrent remote writer can therefore still race that final
-request.
+their atomic publish path. AgentRun and Floo recheck the remote bytes before
+writing. Another writer can still change the file between the check and the
+write request.
 
-AgentRun `Write` returns `metadata['writeSafety'] === 'recheck_only'` and
+AgentRun and Floo `Write` results include `metadata['writeSafety'] === 'recheck_only'` and
 `metadata['conditionalWrite'] === false`. Local, Native, and Tokimo backends
 report the stronger conditional revision-aware path.
 
@@ -892,8 +891,8 @@ available in the chosen mode; it does not require unavailable host-only tools
 or `Bash` in `filesystem` mode.
 
 All sandbox backends bound SDK-captured command output to 100,000 bytes. Native,
-Tokimo, and AgentRun apply that bound independently to stdout and stderr; Local
-uses one shared 100,000-byte budget across both streams. When a command is
+Tokimo, AgentRun, and Floo apply that bound independently to stdout and stderr.
+Local uses one shared 100,000-byte budget across both streams. When a command is
 terminated for that limit, the result sets `outputLimited: true` and uses exit
 code `1`; timeout and user abort use `124` and `130` respectively. `timedOut`,
 `aborted`, and `outputLimited` are included in normal sandbox Bash execution
@@ -912,7 +911,7 @@ default runtime because no prompt execution driver is wired.
 
 When a durable HITL interrupt is raised, the active sandbox root (or remote
 identity) is **detached** instead of cleaned up. The interrupt checkpoint stores
-a lease **identity** (root path, resolved AgentRun sandbox ID, Tokimo vmDir);
+a lease **identity** (root path, resolved AgentRun or Floo sandbox ID, Tokimo vmDir);
 credentials (API keys, tokens) are never written to session JSONL. On
 `resumeInterrupt()`, identity is reattached while security **policy** (mode,
 network, cleanup) comes from the caller's current config and may only tighten.
@@ -921,7 +920,8 @@ For a long-lived `Conversation`, including a handle loaded by
 rebuilt handle before cleanup, so later tool calls retain files created before
 the interrupt. Sandbox tool names (`Read`/`Write`/`Glob`/`Grep`/`Bash`)
 are reserved while sandbox mode is active and cannot be overridden by custom or
-MCP tools. Final completion still honors the configured `cleanup` policy.
+MCP tools. The [Floo cleanup rules](#floo-backend) leave reattached sandboxes
+alive until their lifetime ends or the owner terminates them.
 
 ### Local backend
 
@@ -969,10 +969,10 @@ be set to `seatbelt` or `bubblewrap` to require a specific engine; the default
 yet provide Tokimo's Linux micro-VM boundary, PTY transport, or packaged rootfs;
 use the Tokimo or AgentRun backend when a stronger boundary is required.
 
-Native, Tokimo, and AgentRun all apply the same 100,000-byte SDK capture
-contract. Native and Tokimo can terminate their local runner/process directly;
-AgentRun cancels the in-flight HTTP response and reports an interrupted result
-when the caller's abort signal fires while a remote command is still running.
+Native, Tokimo, AgentRun, and Floo all apply the same 100,000-byte SDK capture
+limit. Native and Tokimo can terminate their local runner directly. AgentRun
+and Floo cancel the HTTP response on abort. A remote command can continue
+until the provider stops it or its timeout expires.
 
 ### Tokimo cross-platform backend
 
@@ -1109,37 +1109,52 @@ failures begin with `Glob search failed:` or `Grep search failed:`.
 
 ### Floo backend
 
-`SandboxConfig::floo()` uses a [Floo sandbox](https://getfloo.com/sandboxes)
-as a remote filesystem and execution environment. The sandbox belongs to
-one of the org's apps (made on first use); its files live in a workspace
-that needs no machine, and a micro-VM attaches while a command runs. Set
-`FLOO_API_KEY` to a Floo API key, and `FLOO_ORG_ID` when the key can act
-in more than one org. Pass `sandboxId` to reattach to a live sandbox
-instead of creating one; a sandbox this config creates is terminated on
-close when `cleanup` is `'always'` (the default), and a reattached
-sandbox is never terminated. Network access is blocked by default; pass
-`network: 'allow-all'` to opt in.
+`SandboxConfig::floo()` creates a [Floo sandbox](https://getfloo.com/docs/guides/sandboxes)
+under the named app. Floo creates the app on first use. Set `FLOO_API_KEY`
+(or `FLOO_KEY`) and optionally `FLOO_ORG_ID`. Use a plan with sandbox access.
+Running commands and storing files can consume Floo credits.
 
 ```php
+use HaoCode\Sdk\HaoCodeConfig;
 use HaoCode\Sdk\Sandbox\SandboxConfig;
 
 $config = new HaoCodeConfig(
     sandbox: SandboxConfig::floo(
         app: 'hao-code',
         mode: 'full',
-        sync: 'upload-cwd',
         remoteCwd: '/workspace',
+        lifetimeSeconds: 600,
     ),
     allowedTools: ['Read', 'Write', 'Glob', 'Grep', 'Bash'],
-    permissionMode: 'bypass_permissions', // remote sandbox contains mutations
 );
 ```
 
-Floo `Write` returns `metadata['writeSafety'] === 'recheck_only'`, like
-AgentRun: the file API has no conditional-write primitive, so the remote
-bytes are rechecked immediately before the write request. `Glob` and
-`Grep` prune default heavy directories and run through the exec API, so
-search attaches a machine even in `filesystem` mode.
+- The default `filesystem` mode exposes file and search tools. Only `full`
+  exposes `Bash`. Write a file in the working directory before running a
+  command if the directory does not exist. The file API creates parent directories.
+- The default `sync: 'none'` leaves host files on the host. For an initial
+  upload, pass a dedicated `cwd` to `HaoCodeConfig` and set `sync: 'upload-cwd'`.
+  Review that directory for secrets and exclude sensitive files such as
+  `exclude: ['.env', '.env.*']`. Resuming an approval skips that upload.
+- New sandboxes block outbound access unless you set `network: 'allow-all'`.
+  Set `size` to `small`, `medium`, `large`, or `xlarge`. The default lifetime is
+  3,600 seconds and the maximum is 86,400. Increase `timeoutSeconds` from
+  30 if the first image build needs more time.
+- With `cleanup: 'always'` the creating backend terminates its sandbox on close.
+  Use `cleanup: 'never'` to keep it. Passing `sandboxId` reattaches an existing
+  sandbox with its existing network policy and lifetime. Closing a reattached
+  sandbox leaves it running. After an approval pause, the SDK reconnects by ID
+  using the caller's current credentials and endpoint. It refuses to resume
+  an open-network lease under a stricter blocked policy.
+- File reads, writes, and directory listings use the file API. The SDK limits
+  file and listing responses to 16 MiB and command responses to 4 MiB before
+  JSON decoding. The 100,000-byte output limit still applies to each stream.
+  `Write` checks file metadata remotely. Metadata checks, deletion, `Glob`,
+  and `Grep` use commands even in `filesystem` mode. Searches use the GNU tools
+  in Floo's default image and skip heavy directories such as `vendor` and `.git`.
+
+Run `php examples/sdk-suite/18-floo-sandbox.php` to try the file and command
+APIs with a short-lived sandbox and no model calls.
 
 ### Callbacks
 

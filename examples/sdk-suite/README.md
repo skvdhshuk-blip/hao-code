@@ -1,6 +1,6 @@
 # SDK Demo Suite
 
-12 standalone demos covering the main HaoCode SDK capabilities.
+13 standalone demos covering the main HaoCode SDK capabilities.
 
 ## Prerequisites
 
@@ -16,6 +16,7 @@ composer install          # from repo root
 | 07 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_2` (second key for pool) |
 | 09 | — (npx + @modelcontextprotocol/server-filesystem) | — |
 | 13 | — | — |
+| 18 | `FLOO_API_KEY` or `FLOO_KEY` and sandbox access | `FLOO_ORG_ID` |
 | 15 | `ANTHROPIC_API_KEY` | `OPENAI_API_KEY` |
 
 All demos print `[skip]` to stderr and exit 0 when required env is absent.
@@ -36,8 +37,11 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 | 10 | `10-human-interrupt.php` | Durable tool approval and resume | ANTHROPIC |
 | 13 | `13-execpolicy.php` | YAML policy + `PolicyMatcher` deny example | — |
 | 15 | `15-provider-matrix.php` | Cross-provider alignment (anthropic/openai/openai_chat) | ANTHROPIC |
+| 18 | `18-floo-sandbox.php` | Remote file round trip and command execution on Floo, with cleanup | FLOO |
 
 ## Running
+
+Demo 18 creates a live Floo sandbox and can consume credits when a Floo key is set.
 
 ```bash
 # Single demo

@@ -246,12 +246,12 @@ trait ConversationStreamResumeInterruptConcern
         }
 
         $identityKey = match ($firstProvider) {
-            'agentrun' => 'sandbox_id',
+            'agentrun', 'floo' => 'sandbox_id',
             'tokimo' => 'vm_dir',
             default => 'root',
         };
         $legacyOptionKey = match ($firstProvider) {
-            'agentrun' => 'sandboxId',
+            'agentrun', 'floo' => 'sandboxId',
             'tokimo' => 'vmDir',
             default => null,
         };

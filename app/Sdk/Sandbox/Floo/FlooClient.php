@@ -2,10 +2,8 @@
 
 namespace HaoCode\Sdk\Sandbox\Floo;
 
-use HaoCode\Support\Http\BoundedResponseBodyReader;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
-use Symfony\Contracts\HttpClient\ResponseInterface;
 
 /**
  * Minimal client for the Floo sandbox REST API
@@ -21,8 +19,8 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 final class FlooClient
 {
     private const MAX_ERROR_BODY_BYTES = 64 * 1024;
-    // Each exec stream answers with its last MiB; JSON escaping can expand
-    // that, so keep the transport buffer bounded but above a valid result.
+    private const MAX_FILE_RESPONSE_BYTES = 16 * 1024 * 1024;
+    // Floo returns the last MiB of each stream before JSON escaping.
     private const MAX_COMMAND_RESPONSE_BYTES = 4 * 1024 * 1024;
 
     private HttpClientInterface $http;
@@ -43,9 +41,7 @@ final class FlooClient
     ) {
         $this->http = $httpClient ?? HttpClient::create([
             'timeout' => $timeoutSeconds,
-            // Exec waits server-side for the command, so the transport must
-            // outlive the longest command timeout the backend requests.
-            'max_duration' => max($timeoutSeconds + 5, 35),
+            'max_duration' => $timeoutSeconds + 5,
         ]);
     }
 
@@ -60,10 +56,8 @@ final class FlooClient
 
         return new self(
             apiKey: $apiKey,
-            app: (string) ($options['app'] ?? getenv('FLOO_APP_NAME') ?: getenv('FLOO_SANDBOX_APP') ?: 'hao-code'),
-            sandboxId: isset($options['sandboxId']) && (string) $options['sandboxId'] !== ''
-                ? (string) $options['sandboxId']
-                : (getenv('FLOO_SANDBOX_ID') ?: null),
+            app: (string) ($options['app'] ?? 'hao-code'),
+            sandboxId: $options['sandboxId'] ?? null,
             orgId: isset($options['orgId']) && (string) $options['orgId'] !== ''
                 ? (string) $options['orgId']
                 : (getenv('FLOO_ORG_ID') ?: null),
@@ -89,7 +83,7 @@ final class FlooClient
             'app' => $this->app,
             'timeout' => max(1, min($this->lifetimeSeconds, 86400)),
             'size' => $this->size,
-            'block_network' => $this->network === 'blocked',
+            'block_network' => $this->network !== 'allow-all',
         ]);
         $id = $created['id'] ?? null;
         if (! is_string($id) || $id === '') {
@@ -106,19 +100,56 @@ final class FlooClient
         return $this->createdSandbox;
     }
 
+    private function sandboxPath(): string
+    {
+        $id = $this->sandboxId();
+        if ($id === '.' || $id === '..' || str_contains($id, '/')) {
+            throw new \InvalidArgumentException('Invalid Floo sandbox ID.');
+        }
+
+        return '/v1/orgs/sandboxes/'.rawurlencode($id);
+    }
+
+    /** @return list<string> */
+    public function listFiles(string $path): array
+    {
+        $result = $this->request(
+            'GET',
+            $this->sandboxPath().'/files',
+            query: ['path' => $path],
+            maxResponseBytes: self::MAX_FILE_RESPONSE_BYTES,
+        );
+        if (! is_array($result['files'] ?? null)) {
+            throw new \RuntimeException("Floo directory listing did not return files for {$path}.");
+        }
+        $paths = [];
+        foreach ($result['files'] as $entry) {
+            $name = $entry['name'] ?? null;
+            if (! is_string($name) || $name === '' || $name === '.' || $name === '..' || str_contains($name, '/')) {
+                throw new \RuntimeException('Invalid Floo directory entry.');
+            }
+            $paths[] = rtrim($path, '/').'/'.$name;
+        }
+        sort($paths, SORT_STRING);
+
+        return $paths;
+    }
+
     public function readFile(string $path): string
     {
         $result = $this->request(
             'GET',
-            '/v1/orgs/sandboxes/'.$this->sandboxId().'/files/content',
+            $this->sandboxPath().'/files/content',
             query: ['path' => $path],
+            maxResponseBytes: self::MAX_FILE_RESPONSE_BYTES,
         );
 
         $content = $result['content'] ?? null;
         if (! is_string($content)) {
             throw new \RuntimeException("Floo file read did not return content for {$path}.");
         }
-        if (($result['encoding'] ?? 'utf-8') === 'base64') {
+        $encoding = $result['encoding'] ?? 'utf-8';
+        if ($encoding === 'base64') {
             $decoded = base64_decode($content, true);
             if ($decoded === false) {
                 throw new \RuntimeException("Floo file read returned invalid base64 for {$path}.");
@@ -126,16 +157,19 @@ final class FlooClient
 
             return $decoded;
         }
+        if ($encoding !== 'utf-8') {
+            throw new \RuntimeException('Unsupported Floo file encoding.');
+        }
 
         return $content;
     }
 
     public function writeFile(string $path, string $content): void
     {
-        $isUtf8 = mb_check_encoding($content, 'UTF-8');
+        $isUtf8 = preg_match('//u', $content) === 1;
         $this->request(
             'PUT',
-            '/v1/orgs/sandboxes/'.$this->sandboxId().'/files/content',
+            $this->sandboxPath().'/files/content',
             [
                 'content' => $isUtf8 ? $content : base64_encode($content),
                 'encoding' => $isUtf8 ? 'utf-8' : 'base64',
@@ -145,40 +179,41 @@ final class FlooClient
     }
 
     /**
-     * Run a shell command and wait for it to end.
-     *
-     * @return array{exit_code: int, stdout: string, stderr: string, timed_out: bool, truncated: bool}
+     * @param string|list<string> $command
      */
-    public function exec(string $command, string $cwd, int $timeoutSeconds, ?callable $shouldAbort = null): array
+    public function exec(string|array $command, string $cwd, int $timeoutSeconds, ?callable $shouldAbort = null): array
     {
+        $timeoutSeconds = max(1, min($timeoutSeconds, 1500));
+        $path = $this->sandboxPath().'/exec';
+        if ($shouldAbort !== null && $shouldAbort()) {
+            return ['__haocode_aborted' => true];
+        }
         $result = $this->request(
             'POST',
-            '/v1/orgs/sandboxes/'.$this->sandboxId().'/exec',
+            $path,
             [
-                'command' => ['sh', '-lc', $command],
+                'command' => is_string($command) ? ['sh', '-lc', $command] : $command,
                 'workdir' => $cwd,
-                'timeout' => max(1, min($timeoutSeconds, 1500)),
+                'timeout' => $timeoutSeconds,
             ],
             shouldAbort: $shouldAbort,
             maxResponseBytes: self::MAX_COMMAND_RESPONSE_BYTES,
             // The server waits for the command; give the transport room.
-            requestTimeoutSeconds: max(1, min($timeoutSeconds, 1500)) + 30,
+            execTimeoutSeconds: $timeoutSeconds + 30,
         );
         if (($result['__haocode_aborted'] ?? false) === true
             || ($result['__haocode_response_limited'] ?? false) === true) {
             return $result;
         }
-        if (! is_numeric($result['exit_code'] ?? null)) {
-            throw new \RuntimeException('Floo exec response is missing a numeric exit_code.');
+        if (! is_int($result['exit_code'] ?? null)
+            || ! is_string($result['stdout'] ?? null)
+            || ! is_string($result['stderr'] ?? null)
+            || ! is_bool($result['timed_out'] ?? null)
+            || ! is_bool($result['truncated'] ?? null)) {
+            throw new \RuntimeException('Invalid Floo exec response.');
         }
 
-        return [
-            'exit_code' => (int) $result['exit_code'],
-            'stdout' => (string) ($result['stdout'] ?? ''),
-            'stderr' => (string) ($result['stderr'] ?? ''),
-            'timed_out' => (bool) ($result['timed_out'] ?? false),
-            'truncated' => (bool) ($result['truncated'] ?? false),
-        ];
+        return $result;
     }
 
     /** End the sandbox now: its commands stop and its files are deleted. */
@@ -187,19 +222,19 @@ final class FlooClient
         if ($this->resolvedSandboxId === null) {
             return;
         }
-        $this->request('DELETE', '/v1/orgs/sandboxes/'.$this->resolvedSandboxId);
+        $this->request('POST', $this->sandboxPath().'/terminate');
         $this->resolvedSandboxId = null;
         $this->createdSandbox = false;
     }
 
-    public function request(
+    private function request(
         string $method,
         string $path,
         ?array $data = null,
         array $query = [],
         ?callable $shouldAbort = null,
-        ?int $maxResponseBytes = null,
-        ?int $requestTimeoutSeconds = null,
+        int $maxResponseBytes = 65536,
+        ?int $execTimeoutSeconds = null,
     ): array {
         $base = $this->endpoint !== null && trim($this->endpoint) !== ''
             ? rtrim($this->endpoint, '/')
@@ -220,120 +255,82 @@ final class FlooClient
             $headers['Content-Type'] = 'application/json';
         }
 
-        $options = ['headers' => $headers];
+        $options = ['headers' => $headers, 'buffer' => false, 'max_redirects' => 0];
         if ($data !== null) {
             $options['json'] = $data;
         }
-        if ($requestTimeoutSeconds !== null) {
-            $options['timeout'] = $requestTimeoutSeconds;
-            $options['max_duration'] = $requestTimeoutSeconds + 5;
-        }
-        if ($maxResponseBytes !== null) {
-            // Symfony otherwise buffers the entire successful command
-            // response before the backend can enforce its capture limit.
-            $options['buffer'] = false;
+        if ($execTimeoutSeconds !== null) {
+            $options['timeout'] = $execTimeoutSeconds;
+            $options['max_duration'] = $execTimeoutSeconds + 5;
         }
 
         $response = $this->http->request($method, $url, $options);
-        $body = null;
-        $bodyLimited = false;
-        if ($shouldAbort !== null || $maxResponseBytes !== null) {
-            $received = $this->readStreamedResponse($response, $shouldAbort, $maxResponseBytes);
-            if ($received['aborted']) {
-                return ['__haocode_aborted' => true];
+        $status = 0;
+        $body = '';
+        $limit = $maxResponseBytes;
+        do {
+            // Symfony ends this stream iteration on an idle tick. Poll the
+            // same response again until the command actually finishes.
+            $waiting = false;
+            foreach ($this->http->stream($response, $shouldAbort !== null ? 0.25 : null) as $chunk) {
+                // Consume an idle tick even on abort. Symfony throws on
+                // destruction of an uninspected timeout chunk.
+                $waiting = $chunk->isTimeout();
+                if ($shouldAbort !== null && $shouldAbort()) {
+                    $response->cancel();
+
+                    return ['__haocode_aborted' => true];
+                }
+                if ($waiting) {
+                    if ($shouldAbort === null) {
+                        $response->cancel();
+                        throw new \RuntimeException('Floo request timed out.');
+                    }
+                    continue;
+                }
+                if ($chunk->isFirst()) {
+                    $status = $response->getStatusCode();
+                    if ($status < 200 || $status >= 300) {
+                        $limit = self::MAX_ERROR_BODY_BYTES;
+                    }
+                    continue;
+                }
+                if ($chunk->isLast()) {
+                    break;
+                }
+                $content = $chunk->getContent();
+                $remaining = $limit - strlen($body);
+                if (strlen($content) > $remaining) {
+                    $response->cancel();
+                    if ($status < 200 || $status >= 300) {
+                        $body .= substr($content, 0, $remaining);
+                        break;
+                    }
+                    if ($execTimeoutSeconds !== null) {
+                        return ['__haocode_response_limited' => true];
+                    }
+                    throw new \RuntimeException('Floo response exceeded the SDK download limit.');
+                }
+                $body .= $content;
             }
-            $status = $received['status'];
-            $body = $received['body'];
-            $bodyLimited = $received['limited'];
-        } else {
-            $status = $response->getStatusCode();
-        }
+        } while ($waiting);
 
         if ($status < 200 || $status >= 300) {
-            $body ??= BoundedResponseBodyReader::read(
-                $this->http,
-                $response,
-                self::MAX_ERROR_BODY_BYTES,
-            );
-            $decoded = $body !== '' ? json_decode($body, true) : null;
-            $message = is_array($decoded)
-                ? ($decoded['detail']['message'] ?? $decoded['message'] ?? $body)
-                : $body;
-            throw new \RuntimeException(
-                "Floo HTTP {$status}: ".($message !== '' ? $message : 'request failed.'),
-            );
+            $decoded = json_decode($body, true);
+            $message = $decoded['detail']['message'] ?? $decoded['message'] ?? $decoded['detail'] ?? $body;
+            if (! is_string($message) || $message === '') {
+                $message = 'request failed.';
+            }
+            throw new \RuntimeException("Floo HTTP {$status}: ".$message);
         }
-
-        if ($bodyLimited) {
-            return ['__haocode_response_limited' => true];
-        }
-        $body ??= $response->getContent(false);
         if ($body === '') {
             return [];
         }
         $decoded = json_decode($body, true);
-
-        return is_array($decoded) ? $decoded : [];
-    }
-
-    /**
-     * @return array{status: int, body: string, aborted: bool, limited: bool}
-     */
-    private function readStreamedResponse(
-        ResponseInterface $response,
-        ?callable $shouldAbort,
-        ?int $maxResponseBytes,
-    ): array {
-        $body = '';
-        $status = null;
-        foreach ($this->http->stream($response, 0.25) as $chunk) {
-            if ($shouldAbort !== null && $shouldAbort()) {
-                $response->cancel();
-
-                return ['status' => 0, 'body' => '', 'aborted' => true, 'limited' => false];
-            }
-            if ($chunk->isTimeout()) {
-                continue;
-            }
-            if ($chunk->getError() !== null) {
-                throw new \RuntimeException('Floo response stream failed: '.$chunk->getError());
-            }
-            if ($chunk->isFirst()) {
-                $status = $response->getStatusCode();
-                continue;
-            }
-            if ($chunk->isLast()) {
-                break;
-            }
-
-            $content = $chunk->getContent();
-            $limit = $status !== null && ($status < 200 || $status >= 300)
-                ? self::MAX_ERROR_BODY_BYTES
-                : $maxResponseBytes;
-            if ($limit !== null) {
-                $remaining = $limit - strlen($body);
-                if ($remaining <= 0 || strlen($content) > $remaining) {
-                    if ($remaining > 0) {
-                        $body .= substr($content, 0, $remaining);
-                    }
-                    $response->cancel();
-
-                    return [
-                        'status' => $status ?? $response->getStatusCode(),
-                        'body' => $body,
-                        'aborted' => false,
-                        'limited' => true,
-                    ];
-                }
-            }
-            $body .= $content;
+        if (! is_array($decoded)) {
+            throw new \RuntimeException('Invalid Floo JSON response.');
         }
 
-        return [
-            'status' => $status ?? $response->getStatusCode(),
-            'body' => $body,
-            'aborted' => false,
-            'limited' => false,
-        ];
+        return $decoded;
     }
 }

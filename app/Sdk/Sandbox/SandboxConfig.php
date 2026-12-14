@@ -205,7 +205,7 @@ final class SandboxConfig
         int $timeoutSeconds = 30,
         array $exclude = [],
     ): self {
-        if (! in_array($size, ['small', 'medium', 'large'], true)) {
+        if (! in_array($size, ['small', 'medium', 'large', 'xlarge'], true)) {
             throw new \InvalidArgumentException("Unsupported Floo sandbox size: {$size}");
         }
         if (! in_array($network, ['blocked', 'allow-all'], true)) {
@@ -213,6 +213,18 @@ final class SandboxConfig
         }
         if ($lifetimeSeconds < 1 || $lifetimeSeconds > 86400) {
             throw new \InvalidArgumentException('Floo sandbox lifetimeSeconds must be between 1 and 86400.');
+        }
+        if ($timeoutSeconds < 1) {
+            throw new \InvalidArgumentException('Floo timeoutSeconds must be at least 1.');
+        }
+        if (! str_starts_with($remoteCwd, '/')) {
+            throw new \InvalidArgumentException('Floo remoteCwd must be an absolute sandbox path.');
+        }
+        if (! in_array($cleanup, ['always', 'never'], true)) {
+            throw new \InvalidArgumentException("Unsupported Floo cleanup policy: {$cleanup}");
+        }
+        if (! in_array($sync, ['none', 'upload-cwd'], true)) {
+            throw new \InvalidArgumentException("Unsupported Floo sync setting: {$sync}");
         }
 
         return new self(

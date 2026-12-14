@@ -11,10 +11,9 @@ use HaoCode\Sdk\Sandbox\SandboxSearchMetadata;
  * Floo-backed remote sandbox (https://getfloo.com/sandboxes).
  *
  * File reads and writes go through the Floo file API, which answers from
- * the sandbox workspace without a machine. Stat, list, delete, glob and
- * grep run as bounded shell commands through the exec API, the same way
- * the AgentRun backend implements glob and grep, because the file API
- * exposes content only. Like AgentRun, this backend is not revision-aware:
+ * the sandbox workspace without a machine. Directory listings use the
+ * file API too. Stat, delete, glob and grep use bounded remote commands.
+ * Like AgentRun, this backend is not revision-aware:
  * SandboxWriteTool rechecks the remote bytes before writing and reports
  * writeSafety=recheck_only.
  *
@@ -24,7 +23,11 @@ final class FlooSandboxBackend implements SandboxBackendInterface
 {
     private const MAX_EXEC_OUTPUT_BYTES = 100_000;
     private const MAX_SEARCH_RESULTS = 100;
-    private const IGNORED_DIRECTORY_NAMES = ['.git', '.hg', '.svn', 'node_modules', 'vendor'];
+    private const FIND_FILES = <<<'SH'
+find "$1" -regextype posix-extended \
+    \( -type d \( -name .git -o -name .hg -o -name .svn -o -name node_modules -o -name vendor -o -path '*/.claude/worktrees' \) -prune \) \
+    -o -type f -regex "$2" -print0
+SH;
 
     private FlooClient $client;
     private bool $detached = false;
@@ -36,23 +39,26 @@ final class FlooSandboxBackend implements SandboxBackendInterface
 
     public function stat(string $path): array
     {
-        $quoted = escapeshellarg($path);
-        $result = $this->exec(
-            "if [ -f {$quoted} ]; then printf 'file %s %s' \"\$(stat -c %s {$quoted})\" \"\$(stat -c %Y {$quoted})\";"
-            ." elif [ -d {$quoted} ]; then printf 'dir 0 %s' \"\$(stat -c %Y {$quoted})\";"
-            ." elif [ -e {$quoted} ]; then printf 'other 0 0';"
-            ." else printf 'missing'; fi",
-            '/',
-            30000,
-        );
+        $script = <<<'SH'
+if [ -f "$1" ]; then stat -Lc 'file %s %Y' -- "$1"
+elif [ -d "$1" ]; then stat -Lc 'dir 0 %Y' -- "$1"
+elif [ -e "$1" ] || [ -L "$1" ]; then printf 'other 0 0'
+else printf 'missing'; fi
+SH;
+        $result = $this->run(['sh', '-c', $script, 'sh', $path]);
         if ($result['exitCode'] !== 0) {
             throw new \RuntimeException('Floo stat failed: '.trim($result['stderr']));
         }
 
-        [$type, $size, $mtime] = array_pad(explode(' ', trim($result['stdout'])), 3, '0');
-        if ($type === 'missing') {
+        $stat = trim($result['stdout']);
+        if ($stat === 'missing') {
             return ['exists' => false];
         }
+
+        if (! preg_match('/^(file|dir|other) (\d+) (-?\d+)$/', $stat, $fields)) {
+            throw new \RuntimeException('Invalid Floo stat response.');
+        }
+        [, $type, $size, $mtime] = $fields;
 
         return [
             'exists' => true,
@@ -78,7 +84,7 @@ final class FlooSandboxBackend implements SandboxBackendInterface
         if (rtrim($path, '/') === '') {
             throw new \InvalidArgumentException('Refusing to delete the sandbox filesystem root.');
         }
-        $result = $this->exec('rm -rf -- '.escapeshellarg($path), '/', 30000);
+        $result = $this->run(['rm', '-rf', '--', $path]);
         if ($result['exitCode'] !== 0) {
             throw new \RuntimeException('Floo delete failed: '.trim($result['stderr']));
         }
@@ -86,55 +92,24 @@ final class FlooSandboxBackend implements SandboxBackendInterface
 
     public function list(string $path): array
     {
-        $result = $this->exec(
-            'find '.escapeshellarg($path).' -mindepth 1 -maxdepth 1 -print',
-            '/',
-            30000,
-        );
-        if ($result['exitCode'] !== 0) {
-            throw new \RuntimeException('Floo list failed: '.trim($result['stderr']));
-        }
-        $paths = array_values(array_filter(
-            array_map('trim', explode("\n", $result['stdout'])),
-            static fn (string $line): bool => $line !== '',
-        ));
-        sort($paths, SORT_STRING);
-
-        return $paths;
+        return $this->client->listFiles($path);
     }
 
     public function glob(string $pattern, ?string $path = null): array
     {
         SandboxSearchMetadata::begin($this);
-        $cwd = $path ?? $this->config->remoteCwd;
-        $result = $this->exec($this->buildPrunedFindCommand($cwd), '/', 30000);
-        $matches = [];
-        foreach (explode("\n", $result['stdout']) as $line) {
-            $line = trim($line);
-            if ($line !== '' && $this->matchesSearchPath($line, $cwd, $pattern)) {
-                $matches[] = $line;
-            }
-        }
-        $outputLimited = (bool) ($result['outputLimited'] ?? false);
-        $resultLimited = count($matches) > self::MAX_SEARCH_RESULTS;
-        $matches = array_values(array_unique(array_slice($matches, 0, self::MAX_SEARCH_RESULTS)));
-        $this->recordSearchMetadata('glob', $resultLimited, $outputLimited, self::MAX_SEARCH_RESULTS);
+        $result = $this->search($path, $pattern, self::MAX_SEARCH_RESULTS);
+        $paths = explode("\0", $result['stdout']);
+        array_pop($paths); // Ignore an incomplete record at the capture limit.
+        $limited = count($paths) > self::MAX_SEARCH_RESULTS;
+        $this->recordSearchMetadata('glob', $limited, $result['outputLimited'], self::MAX_SEARCH_RESULTS);
 
-        if ($result['exitCode'] !== 0 && $matches === [] && ! $resultLimited && ! $outputLimited) {
-            if (trim($result['stderr']) !== '') {
-                throw new \RuntimeException('Floo glob failed: '.trim($result['stderr']));
-            }
-
-            return [];
-        }
-
-        return $matches;
+        return array_slice($paths, 0, self::MAX_SEARCH_RESULTS);
     }
 
     public function grep(string $pattern, ?string $path = null, ?string $glob = null, bool $caseInsensitive = false, int $limit = 250): array
     {
         SandboxSearchMetadata::begin($this);
-        $cwd = $path ?? $this->config->remoteCwd;
         $limit = max(0, min($limit, 1000));
         if ($limit === 0) {
             $this->recordSearchMetadata('grep', true, false, 0);
@@ -142,40 +117,63 @@ final class FlooSandboxBackend implements SandboxBackendInterface
             return [];
         }
 
-        $cmd = $this->buildPrunedFindCommand($cwd, true)
-            .' | xargs -0 grep -I -nH'.($caseInsensitive ? ' -i' : '')
-            .' -- '.escapeshellarg($pattern)
-            .' | head -n '.($limit + 1);
-        $result = $this->exec($cmd, '/', 30000);
-        $lines = array_values(array_filter(
-            explode("\n", $result['stdout']),
-            static fn (string $line): bool => trim($line) !== '',
-        ));
-        $outputLimited = (bool) ($result['outputLimited'] ?? false);
-        $resultLimited = count($lines) > $limit;
-        $lines = array_slice($lines, 0, $limit);
+        $result = $this->search($path, $glob, $limit, $pattern, $caseInsensitive);
+        $lines = explode("\n", $result['stdout']);
+        array_pop($lines);
         $matches = [];
         foreach ($lines as $line) {
-            [$file, $lineNo, $text] = array_pad(explode(':', $line, 3), 3, '');
-            if ($glob !== null && $glob !== '' && ! $this->matchesSearchPath($file, $cwd, $glob)) {
-                continue;
+            // grep -Z separates the filename from the line number with NUL.
+            if (preg_match('/^([^\x00]+)\x00(\d+):(.*)$/D', $line, $parts)) {
+                $matches[] = ['file' => $parts[1], 'line' => (int) $parts[2], 'text' => $parts[3]];
             }
-            $matches[] = ['file' => $file, 'line' => (int) $lineNo, 'text' => $text];
         }
-        $this->recordSearchMetadata('grep', $resultLimited, $outputLimited, $limit);
+        $this->recordSearchMetadata('grep', count($matches) > $limit, $result['outputLimited'], $limit);
 
-        if ($result['exitCode'] !== 0 && $matches === [] && ! $resultLimited && ! $outputLimited) {
-            if (trim($result['stderr']) !== '') {
-                throw new \RuntimeException('Floo grep failed: '.trim($result['stderr']));
-            }
+        return array_slice($matches, 0, $limit);
+    }
 
-            return [];
+    private function search(?string $path, ?string $glob, int $limit, ?string $pattern = null, bool $caseInsensitive = false): array
+    {
+        $cwd = $path ?? $this->config->remoteCwd;
+        if (! str_starts_with($cwd, '/')) {
+            $cwd = rtrim($this->config->remoteCwd, '/').'/'.$cwd;
+        }
+        $cwd = rtrim($cwd, '/') ?: '/';
+        $glob = trim($glob ?? '');
+        if (str_starts_with($glob, './')) {
+            $glob = substr($glob, 2);
         }
 
-        return $matches;
+        // Match the full path before applying head, so unrelated files
+        // cannot consume the result window. Arguments stay out of shell code.
+        $regex = str_starts_with($glob, '/') ? '' : preg_quote(rtrim($cwd, '/').'/');
+        $regex .= strtr(preg_quote($glob === '' ? '**' : $glob), [
+            '\*\*/' => '(.*/)?', '\*\*' => '.*', '\*' => '[^/]*', '\?' => '[^/]',
+        ]);
+        if ($pattern === null) {
+            $script = self::FIND_FILES.' | head -z -n '.($limit + 1);
+        } else {
+            $script = self::FIND_FILES.' | xargs -0 -r grep -InHZ'.($caseInsensitive ? 'i' : '')
+                .' -- "$3" | head -n '.($limit + 1);
+        }
+        $result = $this->run(['sh', '-c', $script, 'sh', $cwd, $regex, $pattern ?? '']);
+        if ($result['timedOut']) {
+            throw new \RuntimeException('Floo search timed out.');
+        }
+        if (! $result['outputLimited'] && ($result['exitCode'] !== 0 || ($result['stdout'] === '' && $result['stderr'] !== ''))) {
+            throw new \RuntimeException('Floo search failed: '.trim($result['stderr']));
+        }
+
+        return $result;
     }
 
     public function exec(string $command, ?string $cwd = null, int $timeoutMs = 120000, ?callable $shouldAbort = null): array
+    {
+        return $this->run($command, $cwd ?? $this->config->remoteCwd, $timeoutMs, $shouldAbort);
+    }
+
+    /** @param string|list<string> $command */
+    private function run(string|array $command, string $cwd = '/', int $timeoutMs = 30000, ?callable $shouldAbort = null): array
     {
         if ($shouldAbort !== null && $shouldAbort()) {
             return ['stdout' => '', 'stderr' => '', 'exitCode' => 130, 'timedOut' => false, 'aborted' => true, 'outputLimited' => false];
@@ -183,7 +181,7 @@ final class FlooSandboxBackend implements SandboxBackendInterface
 
         $result = $this->client->exec(
             $command,
-            $cwd ?? $this->config->remoteCwd,
+            $cwd,
             max(1, (int) ceil($timeoutMs / 1000)),
             $shouldAbort,
         );
@@ -280,32 +278,13 @@ final class FlooSandboxBackend implements SandboxBackendInterface
             'cleanup' => $this->config->cleanup,
             'root' => null,
             'owns_root' => false,
-            // Non-secret options only (auth re-read from env/caller on resume).
-            'options' => array_filter([
-                'sandboxId' => $resolvedId,
-                'app' => $this->config->options['app'] ?? null,
-                'orgId' => $this->config->options['orgId'] ?? null,
-                'endpoint' => $this->config->options['endpoint'] ?? null,
-                'network' => $this->config->options['network'] ?? null,
-            ], static fn (mixed $v): bool => $v !== null && $v !== ''),
+            'options' => ['network' => $this->config->options['network'] ?? 'blocked'],
         ];
     }
 
     public function rootLabel(): string
     {
         return 'floo:'.$this->client->sandboxId();
-    }
-
-    private function buildPrunedFindCommand(string $cwd, bool $nullDelimited = false): string
-    {
-        $pruneTerms = [];
-        foreach (self::IGNORED_DIRECTORY_NAMES as $name) {
-            $pruneTerms[] = '-name '.escapeshellarg($name);
-        }
-
-        return 'find '.escapeshellarg($cwd)
-            .' \\( -type d \\( '.implode(' -o ', $pruneTerms).' \\) -prune \\) -o -type f '
-            .($nullDelimited ? '-print0' : '-print');
     }
 
     private function recordSearchMetadata(
@@ -331,51 +310,6 @@ final class FlooSandboxBackend implements SandboxBackendInterface
                     : ['Floo Grep uses the remote grep regular-expression and text-file semantics.']),
             ],
         ]);
-    }
-
-    private function matchesSearchPath(string $file, string $cwd, string $pattern): bool
-    {
-        $pattern = trim($pattern);
-        if (str_starts_with($pattern, './')) {
-            $pattern = substr($pattern, 2);
-        }
-        $pattern = $pattern === '' ? '*' : $pattern;
-        if (str_starts_with($pattern, '/')) {
-            $candidate = $file;
-        } else {
-            $prefix = rtrim($cwd, '/').'/';
-            $candidate = str_starts_with($file, $prefix) ? substr($file, strlen($prefix)) : $file;
-        }
-
-        return preg_match($this->globToPhpRegex($pattern), $candidate) === 1;
-    }
-
-    private function globToPhpRegex(string $pattern): string
-    {
-        $regex = '#^';
-        $length = strlen($pattern);
-        for ($offset = 0; $offset < $length; $offset++) {
-            $character = $pattern[$offset];
-            if ($character === '*') {
-                if ($offset + 1 < $length && $pattern[$offset + 1] === '*') {
-                    $offset++;
-                    if ($offset + 1 < $length && $pattern[$offset + 1] === '/') {
-                        $offset++;
-                        $regex .= '(?:.*/)?';
-                    } else {
-                        $regex .= '.*';
-                    }
-                } else {
-                    $regex .= '[^/]*';
-                }
-            } elseif ($character === '?') {
-                $regex .= '[^/]';
-            } else {
-                $regex .= preg_quote($character, '#');
-            }
-        }
-
-        return $regex.'$#';
     }
 
     private function capExecOutput(string &$output, string $streamName): bool
