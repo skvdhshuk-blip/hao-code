@@ -6,6 +6,7 @@ namespace HaoCode\Sdk\Internal;
 
 use HaoCode\Sdk\HaoCodeConfig;
 use HaoCode\Services\Settings\ModelCatalog;
+use HaoCode\Services\Settings\ProviderEndpoint;
 use HaoCode\Services\Settings\ResolvedProviderConfig;
 use HaoCode\Services\Settings\SettingsManager;
 
@@ -120,11 +121,10 @@ final class RunCapabilityGuard
 
         $this->manifest($settings, $resolvedProvider)->assertSupported();
 
-        $hasPooledCredential = $this->config->credentialPool?->hasProvider(
-            $resolvedProvider->providerType,
-        ) ?? false;
+        $bucket = ProviderEndpoint::credentialBucket($resolvedProvider->providerType, $resolvedProvider->baseUrl);
+        $hasPooledCredential = $this->config->credentialPool?->hasProvider($bucket) ?? false;
         $hasInjectedCredential = in_array(
-            $resolvedProvider->providerType,
+            $bucket,
             $this->injectedCredentialProviderTypes,
             true,
         );
@@ -132,9 +132,7 @@ final class RunCapabilityGuard
             && trim($resolvedProvider->apiKey) === ''
             && ! $hasPooledCredential
             && ! $hasInjectedCredential) {
-            $environment = $resolvedProvider->providerType === 'anthropic'
-                ? 'ANTHROPIC_API_KEY'
-                : 'OPENAI_API_KEY';
+            $environment = ProviderEndpoint::keyVariable($bucket);
             throw new \RuntimeException(
                 "API key is required for provider type \"{$resolvedProvider->providerType}\". "
                 .'Configure a matching provider entry or credential pool, '

@@ -2,14 +2,16 @@
 
 namespace HaoCode\Sdk;
 
+use HaoAi\Model\DeepSeek;
 use HaoCode\Services\Agent\ContextPreset;
+use HaoCode\Services\Settings\ProviderType;
 
 trait HaoCodeConfigConstructConcern
 {
 
     public function __construct(
         /**
-         * Anthropic API key. Falls back to config('haocode.api_key').
+         * API key. Falls back to the selected provider's credentials.
          *
          * @api
          */
@@ -19,17 +21,17 @@ trait HaoCodeConfigConstructConcern
          *
          * @api
          */
-        public readonly ?string $model = null,
+        ?string $model = null,
         /**
          * API base URL (for custom endpoints / proxies).
          *
          * @api
          */
-        public readonly ?string $baseUrl = null,
+        ?string $baseUrl = null,
         /**
          * Provider wire format: 'anthropic' (default), 'openai' (Responses
-         * API), or 'openai_chat' (Chat Completions — use for aihubmix,
-         * DeepSeek, vLLM, and other OpenAI-compatible gateways). OpenAI
+         * API), 'deepseek' (official Flash or Pro), or 'openai_chat'
+         * (Chat Completions for compatible gateways). OpenAI
          * providers require an explicit model or one configured on the
          * selected provider entry. Unknown non-empty values throw at
          * construction time (fail closed — never silently map to Anthropic).
@@ -451,7 +453,7 @@ trait HaoCodeConfigConstructConcern
          */
         public readonly ?\Closure $goalVerifier = null,
     ) {
-        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget);
+        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget, $providerType);
         ContextPreset::assertValid($this->contextPreset);
         if ($this->goalVerifier !== null && trim((string) $goal) === '') {
             throw new \InvalidArgumentException('goalVerifier requires a non-empty goal.');
@@ -509,7 +511,14 @@ trait HaoCodeConfigConstructConcern
         $this->headers = \HaoCode\Services\Api\RequestHeaders::sanitize($headers);
         // Normalize + fail closed on unknown provider types before any HTTP
         // client can be constructed with mixed credentials.
-        $this->providerType = \HaoCode\Services\Settings\ProviderType::normalizeExplicit($providerType);
+        if (strtolower(trim((string) $providerType)) === 'deepseek') {
+            $providerType = ProviderType::OPENAI_CHAT;
+            $baseUrl = DeepSeek::endpoint($baseUrl);
+            $model ??= DeepSeek::FLASH;
+        }
+        $this->providerType = ProviderType::normalizeExplicit($providerType);
+        $this->model = $model;
+        $this->baseUrl = $baseUrl;
 
         if (! in_array($this->memorySummaryLevel, ['l0', 'l1', 'l2'], true)) {
             throw new \InvalidArgumentException('memorySummaryLevel must be l0, l1, or l2.');

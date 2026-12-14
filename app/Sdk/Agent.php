@@ -274,7 +274,7 @@ class Agent
          */
         public readonly ?\Closure $goalVerifier = null,
     ) {
-        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget);
+        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget, $this->providerType);
         ContextPreset::assertValid($this->contextPreset);
         if ($this->goalVerifier !== null && trim((string) $this->goal) === '') {
             throw new \InvalidArgumentException('goalVerifier requires a non-empty goal.');

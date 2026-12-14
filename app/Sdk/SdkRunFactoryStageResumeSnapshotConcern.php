@@ -15,6 +15,7 @@ use HaoCode\Services\Cost\UsageAccumulator;
 use HaoCode\Services\Mcp\McpConnectionException;
 use HaoCode\Services\Mcp\McpConnectionManager;
 use HaoCode\Services\Mcp\McpServerConfigManager;
+use HaoCode\Services\Settings\ProviderEndpoint;
 use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Sdk\Internal\RunCapabilityGuard;
 use HaoCode\Sdk\Internal\RunCapabilityResolver;
@@ -201,7 +202,7 @@ trait SdkRunFactoryStageResumeSnapshotConcern
             $provider = new PooledProvider(
                 $provider,
                 $config->credentialPool,
-                $providerType,
+                ProviderEndpoint::credentialBucket($providerType, $resolvedProvider->baseUrl),
                 settingsManager: $runContext->settings,
             );
         }
@@ -380,13 +381,12 @@ trait SdkRunFactoryStageResumeSnapshotConcern
         $runContext = AgentRunContextFactory::make($config);
         $resolvedProvider = $runContext->settings->resolveProviderConfig();
         $providerType = $resolvedProvider->providerType;
-        $hasPooledCredential = $config->credentialPool?->hasProvider($providerType) ?? false;
+        $bucket = ProviderEndpoint::credentialBucket($providerType, $resolvedProvider->baseUrl);
+        $hasPooledCredential = $config->credentialPool?->hasProvider($bucket) ?? false;
         $apiKey = $resolvedProvider->apiKey;
 
         if ($requireApiKey && trim($apiKey) === '' && ! $hasPooledCredential) {
-            $environment = $providerType === 'anthropic'
-                ? 'ANTHROPIC_API_KEY'
-                : 'OPENAI_API_KEY';
+            $environment = ProviderEndpoint::keyVariable($bucket);
             throw new \RuntimeException(
                 "API key is required for provider type \"{$providerType}\". "
                 .'Pass HaoCodeConfig(apiKey: ...), configure a matching credentialPool/provider entry, '

@@ -174,6 +174,81 @@ final class RuntimeProviderSwitchIntegrationTest extends TestCase
         }
     }
 
+    public function test_deepseek_preset_isolates_keys_even_when_the_active_gateway_uses_the_same_protocol(): void
+    {
+        file_put_contents($this->tempDirectory.'/.haocode/settings.json', json_encode([
+            'active_provider' => 'gateway',
+            'provider' => [
+                'gateway' => [
+                    'type' => 'openai_chat',
+                    'api_key' => 'gateway-key',
+                    'api_base_url' => 'https://gateway.example.com',
+                    'model' => 'gateway-model',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $pool = new CredentialPool;
+        $pool->add('openai_chat', new Credential(apiKey: 'gateway-pool-key'));
+        $config = new HaoCodeConfig(providerType: 'deepseek', cwd: $this->tempDirectory, credentialPool: $pool);
+        $oldKey = getenv('DEEPSEEK_API_KEY');
+        $oldOpenAiKey = getenv('OPENAI_API_KEY');
+        putenv('DEEPSEEK_API_KEY=official-key');
+        putenv('OPENAI_API_KEY=other-key');
+        try {
+            $resolved = SdkRunFactory::createValidatedRunContext($config)->settings->resolveProviderConfig();
+            $this->assertSame('official-key', $resolved->apiKey);
+            $this->assertSame('https://api.deepseek.com', $resolved->baseUrl);
+            $this->assertSame('openai_chat', $resolved->providerType);
+            $this->assertSame('deepseek-flash', $resolved->model);
+            $this->assertSame(1_048_576, $resolved->contextWindow);
+            $this->assertTrue($resolved->capabilities->supportsImages);
+
+            putenv('DEEPSEEK_API_KEY');
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('DEEPSEEK_API_KEY');
+            SdkRunFactory::createValidatedRunContext($config);
+        } finally {
+            putenv($oldKey === false ? 'DEEPSEEK_API_KEY' : 'DEEPSEEK_API_KEY='.$oldKey);
+            putenv($oldOpenAiKey === false ? 'OPENAI_API_KEY' : 'OPENAI_API_KEY='.$oldOpenAiKey);
+        }
+    }
+
+    public function test_named_deepseek_provider_uses_its_own_pool_and_official_chat_endpoint(): void
+    {
+        file_put_contents($this->tempDirectory.'/.haocode/settings.json', json_encode([
+            'active_provider' => 'official',
+            'provider' => ['official' => ['type' => 'deepseek', 'model' => 'deepseek-v4-pro']],
+        ], JSON_THROW_ON_ERROR));
+        $pool = new CredentialPool;
+        $pool->add('openai_chat', new Credential(apiKey: 'gateway-pool-key'));
+        $pool->add('deepseek', new Credential(apiKey: 'official-pool-key'));
+        $response = new MockResponse((string) file_get_contents(
+            dirname(__DIR__).'/fixtures/provider-matrix/sse/openai-chat-text-only.sse',
+        ));
+        $run = SdkRunFactory::create(
+            new HaoCodeConfig(cwd: $this->tempDirectory, credentialPool: $pool, thinkingEnabled: false),
+            SdkRuntime::app(AgentLoopFactory::class),
+            new StreamingClient(apiKey: '', model: 'other', httpClient: new MockHttpClient([$response])),
+        );
+        try {
+            $this->assertSame('hi', $run->loop->run('hello'));
+            $this->assertSame('https://api.deepseek.com/v1/chat/completions', $response->getRequestUrl());
+            $options = $response->getRequestOptions();
+            $this->assertSame('Bearer official-pool-key', $this->headerValue($options['headers'], 'authorization'));
+            $body = json_decode($options['body'], true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('deepseek-v4-pro', $body['model']);
+            $this->assertSame('disabled', $body['thinking']['type']);
+        } finally {
+            $run->close();
+        }
+    }
+
+    public function test_deepseek_rejects_a_third_party_endpoint_before_io(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new HaoCodeConfig(providerType: 'deepseek', baseUrl: 'https://api.deepseek.com.example.org');
+    }
+
     /** @param list<string> $headers */
     private function headerValue(array $headers, string $name): ?string
     {

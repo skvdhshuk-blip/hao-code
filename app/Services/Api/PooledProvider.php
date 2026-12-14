@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Api;
 
+use HaoCode\Services\Settings\ProviderEndpoint;
 use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Sdk\Credential;
 use HaoCode\Sdk\CredentialPool;
@@ -52,7 +53,11 @@ class PooledProvider implements ForkSafeProvider, SettingsAwareProvider
         ?callable $onRawEvent = null,
         ?callable $shouldAbort = null,
     ): \Generator {
-        $providerName = $this->settingsManager?->getProviderType() ?? $this->providerName;
+        $providerName = $this->providerName;
+        if ($this->settingsManager !== null) {
+            $connection = $this->settingsManager->resolveProviderConfig();
+            $providerName = ProviderEndpoint::credentialBucket($connection->providerType, $connection->baseUrl);
+        }
 
         // If no credentials registered for this provider, pass through directly
         if (! $this->pool->hasProvider($providerName)) {

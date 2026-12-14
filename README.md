@@ -231,18 +231,36 @@ $config = new HaoCodeConfig(
 
 If no explicit config is provided, the SDK reads environment and settings
 values such as `ANTHROPIC_API_KEY`, `HAOCODE_MODEL`, `HAOCODE_API_BASE_URL`, and
-`HAOCODE_MAX_TOKENS`. When the selected provider type is `openai` or
-`openai_chat`, `OPENAI_API_KEY` is used if no explicit `apiKey` or matching
-provider-entry key is set; it is not an Anthropic fallback.
-For `openai` and `openai_chat`, a model must also be supplied explicitly or by
-the selected provider entry; the Anthropic default is never sent to those
-providers.
+`HAOCODE_MAX_TOKENS`. For `openai` and `openai_chat` gateways, provide a
+model and set `OPENAI_API_KEY` or supply the matching provider credentials.
+The official DeepSeek endpoint uses its own key.
 
-`providerType` accepts only `anthropic`, `openai`, and `openai_chat` (plus a
-few documented aliases such as `openai_responses` / `chat_completions`). Any
-other non-empty value throws at `HaoCodeConfig` construction — unknown types
-never silently fall back to Anthropic, so an OpenAI key cannot be sent to an
-Anthropic endpoint by typo.
+### Official DeepSeek
+
+Set `DEEPSEEK_API_KEY` in the PHP process and select the preset.
+
+```php
+use HaoCode\Sdk\HaoCode;
+use HaoCode\Sdk\HaoCodeConfig;
+
+echo HaoCode::query('Explain a MySQL covering index.', new HaoCodeConfig(
+    providerType: 'deepseek',
+    allowedTools: [],
+    maxTurns: 1,
+));
+```
+
+The preset uses `https://api.deepseek.com` and `deepseek-flash` with thinking
+enabled by default. Flash accepts text and images. For text-only Pro, set
+`model: 'deepseek-v4-pro'`. For custom gateways use `providerType: 'openai_chat'`
+with that gateway's own key. See the [runnable example](examples/sdk-suite/20-deepseek.php)
+and [credential and thinking settings](docs/SDK.md#official-deepseek).
+
+### Provider validation
+
+`providerType` accepts `anthropic`, `openai`, `openai_chat`, the `deepseek` preset,
+and documented aliases such as `openai_responses` and `chat_completions`.
+Unknown non-empty values throw at construction.
 
 Before it constructs a provider, sandbox, or MCP connection, the SDK preflights
 the requested Agent, provider, model, endpoint, tools, sandbox, and permission
@@ -263,10 +281,6 @@ rolled back instead of silently weakening authentication. Credential pools and
 cost tracking also resolve the current provider on each request. Runtime
 `api_base_url` changes may change only the path on the current HTTP(S) origin;
 configure and select a named provider to change hosts.
-
-For `deepseek-v4-flash`, enabling thinking sends DeepSeek's explicit thinking
-contract. A thinking budget of `32000` or more selects maximum reasoning effort,
-and HaoCode preserves `reasoning_content` across multi-turn tool calls.
 
 For Anthropic models that use adaptive thinking (including Opus 4.8 and current
 Claude 5 IDs), `thinkingBudget` maps to effort tiers (`low` / `medium` /
@@ -1115,6 +1129,9 @@ not a substitute for a responsibility boundary.
 ## Version
 
 Published versions are identified by Git tags and Packagist.
+
+- `v2.2.0` — Adds the [official DeepSeek preset](#official-deepseek) with Flash image
+  input, Pro, multi-turn reasoning and separate credentials.
 
 - `v2.1.0` — Shares the agent loop with `hao-agent-core` and model clients
   with `hao-ai`. Existing SDK imports stay the same. Use the

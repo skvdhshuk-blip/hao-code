@@ -18,6 +18,12 @@ class HaoCodeConfig
     use HaoCodeConfigConstructConcern;
     use HaoCodeConfigToolFilterConcern;
 
+    /** @api */
+    public readonly ?string $model;
+
+    /** @api */
+    public readonly ?string $baseUrl;
+
     /**
      * Human-in-the-loop approval mode:
      *
@@ -91,6 +97,7 @@ class HaoCodeConfig
 
     /**
      * Provider wire format: 'anthropic', 'openai', or 'openai_chat'.
+     * The 'deepseek' preset resolves to 'openai_chat' and the official URL.
      * null means "use settings defaults". Normalized at construction.
      *
      * @api

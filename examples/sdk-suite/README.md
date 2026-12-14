@@ -1,6 +1,6 @@
 # SDK Demo Suite
 
-16 demos covering the HaoCode SDK and its standalone packages.
+17 demos covering the HaoCode SDK and its standalone packages.
 
 ## Prerequisites
 
@@ -18,6 +18,7 @@ composer install          # from repo root
 | 13, 16, 19 | — | — |
 | 17 | `HAOCODE_QUEUE_DB` and `pdo_sqlite` | `ANTHROPIC_API_KEY` for the consumer |
 | 18 | `FLOO_API_KEY` or `FLOO_KEY` and sandbox access | `FLOO_ORG_ID` |
+| 20 | `DEEPSEEK_API_KEY` | — |
 | 15 | `ANTHROPIC_API_KEY` | `OPENAI_API_KEY` |
 
 All demos print `[skip]` to stderr and exit 0 when required env is absent.
@@ -42,6 +43,7 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 | 17 | `17-queue-worker.php` | Host-owned SQLite queue with a single local consumer | Worker only |
 | 18 | `18-floo-sandbox.php` | Remote file round trip and command execution on Floo, with cleanup | FLOO |
 | 19 | [`19-standalone-agent.php`](19-standalone-agent.php) | Offline order lookup with `hao-agent-core`, `hao-ai` and one PHP tool | — |
+| 20 | [`20-deepseek.php`](20-deepseek.php) | Official DeepSeek Flash with tools and thinking disabled | `DEEPSEEK_API_KEY` |
 
 ## Running
 

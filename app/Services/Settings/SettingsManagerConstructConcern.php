@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Settings;
 
+use HaoAi\Model\DeepSeek;
 use HaoCode\Services\Permissions\PermissionMode;
 
 trait SettingsManagerConstructConcern
@@ -66,6 +67,21 @@ trait SettingsManagerConstructConcern
         $providerConfig = $providerName !== null ? $this->getProviderConfig($providerName) : null;
 
         $legacyAllowed = $providerType === 'anthropic';
+        $baseUrl = $this->firstNonEmptyString(
+            $this->runtimeOverrides['api_base_url'] ?? null,
+            $providerConfig['api_base_url'] ?? null,
+            $legacyAllowed ? ($settings['api_base_url'] ?? null) : null,
+            $legacyAllowed ? $this->runtimeDefault('api_base_url') : null,
+        ) ?? ($legacyAllowed ? self::DEFAULT_BASE_URL : 'https://api.openai.com');
+        $bucket = ProviderEndpoint::credentialBucket($providerType, $baseUrl);
+        if ($providerConfig !== null && $providerType === ProviderType::OPENAI_CHAT
+            && DeepSeek::isOfficial($providerConfig['api_base_url']) !== ($bucket === 'deepseek')) {
+            // A protocol match alone must not carry credentials across services.
+            $providerName = $providerConfig = null;
+        }
+        if ($bucket === 'deepseek') {
+            $baseUrl = DeepSeek::BASE_URL;
+        }
         $apiKey = array_key_exists('api_key', $this->runtimeOverrides)
             ? trim(is_string($this->runtimeOverrides['api_key'])
                 ? $this->runtimeOverrides['api_key']
@@ -74,9 +90,7 @@ trait SettingsManagerConstructConcern
                 $providerConfig['api_key'] ?? null,
                 $legacyAllowed ? ($settings['api_key'] ?? null) : null,
                 $legacyAllowed ? $this->runtimeDefault('api_key') : null,
-                $providerType === 'anthropic'
-                    ? (getenv('ANTHROPIC_API_KEY') ?: null)
-                    : (getenv('OPENAI_API_KEY') ?: null),
+                getenv(ProviderEndpoint::keyVariable($bucket)) ?: null,
             ) ?? '');
 
         $runtimeModel = $this->resolveModelOverride($this->runtimeOverrides['model'] ?? null, $settings);
@@ -87,6 +101,7 @@ trait SettingsManagerConstructConcern
             $runtimeModel,
             $providerConfig['model'] ?? null,
             $settingsModel,
+            $bucket === 'deepseek' ? DeepSeek::FLASH : null,
         );
         if ($model === null && $providerType !== 'anthropic') {
             throw new \RuntimeException(
@@ -99,16 +114,6 @@ trait SettingsManagerConstructConcern
                 $this->runtimeDefault('model', ModelCatalog::SONNET),
             ) ?? ModelCatalog::SONNET;
         }
-
-        $defaultBaseUrl = in_array($providerType, ['openai', 'openai_chat'], true)
-            ? 'https://api.openai.com'
-            : self::DEFAULT_BASE_URL;
-        $baseUrl = $this->firstNonEmptyString(
-            $this->runtimeOverrides['api_base_url'] ?? null,
-            $providerConfig['api_base_url'] ?? null,
-            $legacyAllowed ? ($settings['api_base_url'] ?? null) : null,
-            $legacyAllowed ? $this->runtimeDefault('api_base_url') : null,
-        ) ?? $defaultBaseUrl;
 
         // Kimi's Anthropic-compatible coding endpoint expects its own model name.
         if (str_contains(strtolower(rtrim($baseUrl, '/')), 'api.kimi.com/coding')

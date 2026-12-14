@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ff54e002e343c14be8af645036711309",
+    "content-hash": "246c9b2e5eeca83fbd457d4b9d904273",
     "packages": [
         {
             "name": "brick/math",
@@ -1388,16 +1388,16 @@
         },
         {
             "name": "sk-wang/hao-ai",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/skvdhshuk-blip/hao-ai.git",
-                "reference": "498cd459328740ee7bb50c01bf58dc0f4a8acbe3"
+                "reference": "86d7136cbad43d2452b823f259289e2a0fef38f1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-ai/zipball/498cd459328740ee7bb50c01bf58dc0f4a8acbe3",
-                "reference": "498cd459328740ee7bb50c01bf58dc0f4a8acbe3",
+                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-ai/zipball/86d7136cbad43d2452b823f259289e2a0fef38f1",
+                "reference": "86d7136cbad43d2452b823f259289e2a0fef38f1",
                 "shasum": ""
             },
             "require": {
@@ -1435,7 +1435,7 @@
                 "issues": "https://github.com/skvdhshuk-blip/hao-ai/issues",
                 "source": "https://github.com/skvdhshuk-blip/hao-ai"
             },
-            "time": "2026-12-14T09:43:55+00:00"
+            "time": "2026-12-14T14:01:22+00:00"
         },
         {
             "name": "swaggest/json-diff",

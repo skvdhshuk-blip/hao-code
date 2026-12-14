@@ -19,11 +19,12 @@ trait AgentSettings
     /** @api */
     public readonly int $thinkingBudget;
 
-    private function resolveSettings(?string $permissionMode, ?bool $thinkingEnabled, ?int $thinkingBudget): void
+    private function resolveSettings(?string $permissionMode, ?bool $thinkingEnabled, ?int $thinkingBudget, ?string $providerType): void
     {
         $this->permissionMode = $permissionMode ?? (string) SdkRuntime::environment('HAOCODE_PERMISSION_MODE', 'default');
+        $defaultThinking = strtolower(trim((string) $providerType)) === 'deepseek';
         $this->thinkingEnabled = $thinkingEnabled
-            ?? filter_var(SdkRuntime::environment('HAOCODE_THINKING', false), FILTER_VALIDATE_BOOL);
+            ?? filter_var(SdkRuntime::environment('HAOCODE_THINKING', $defaultThinking), FILTER_VALIDATE_BOOL);
         $this->thinkingBudget = $thinkingBudget ?? (int) SdkRuntime::environment('HAOCODE_THINKING_BUDGET', 10000);
 
         if (PermissionMode::tryFrom($this->permissionMode) === null) {

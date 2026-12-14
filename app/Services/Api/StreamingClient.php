@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Api;
 
+use HaoCode\Services\Settings\ProviderEndpoint;
 use HaoCode\Services\Settings\SettingsManager;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -161,7 +162,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
     {
         return trim((string) $this->connectionConfig['apiKey']) === ''
             ? []
-            : [$this->defaultProviderType];
+            : [ProviderEndpoint::credentialBucket($this->defaultProviderType, $this->connectionConfig['baseUrl'])];
     }
 
     /**

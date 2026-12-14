@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Settings;
 
+use HaoAi\Model\DeepSeek;
 use HaoCode\Services\Permissions\PermissionMode;
 
 trait SettingsManagerValidateExplicitSecurityModesConcern
@@ -224,13 +225,16 @@ trait SettingsManagerValidateExplicitSecurityModesConcern
         // Explicit type values fail closed. When type is omitted, only treat the
         // provider name as a type if it is itself a known alias; otherwise keep
         // the historical Anthropic default for unnamed/legacy entries.
-        if ($rawType !== null) {
+        $deepSeek = strtolower($rawType ?? $name) === 'deepseek';
+        if ($deepSeek) {
+            $type = ProviderType::OPENAI_CHAT;
+        } elseif ($rawType !== null) {
             $type = ProviderType::normalizeRequired($rawType);
         } else {
             $type = ProviderType::tryFromName($name) ?? ProviderType::ANTHROPIC;
         }
 
-        return [
+        $config = [
             'api_key' => $this->firstNonEmptyString(
                 $provider['api_key'] ?? null,
                 $provider['apiKey'] ?? null,
@@ -265,6 +269,12 @@ trait SettingsManagerValidateExplicitSecurityModesConcern
             ),
             'type' => $type,
         ];
+        if ($deepSeek) {
+            $config['api_base_url'] = DeepSeek::endpoint($config['api_base_url']);
+            $config['model'] ??= DeepSeek::FLASH;
+        }
+
+        return $config;
     }
 
     private function hasLegacyTopLevelConfig(array $settings): bool

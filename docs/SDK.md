@@ -17,14 +17,15 @@ export ANTHROPIC_API_KEY=your-api-key
 
 Hao Code does not load `.env` files by itself. If your application already
 loads `.env`, you may pass the resulting value through `HaoCodeConfig`.
-For `openai` and `openai_chat`, `OPENAI_API_KEY` is used when no explicit
-`apiKey` or matching provider-entry key is set; it is not an Anthropic fallback.
+OpenAI uses `OPENAI_API_KEY` when no explicit or configured key is present.
+[Official DeepSeek](#official-deepseek) uses `DEEPSEEK_API_KEY`.
 
 ---
 
 ## Table of Contents
 
 - [Quick Start](#quick-start)
+- [Official DeepSeek](#official-deepseek)
 - [Standalone packages](#standalone-packages)
 - [Agent & Runner](#agent--runner)
 - [Requirements](#requirements)
@@ -94,6 +95,41 @@ Runnable examples:
   tools, skills, callbacks, and abort wiring
 
 ---
+
+## Official DeepSeek
+
+Since v2.2.0, set `DEEPSEEK_API_KEY` in the PHP process and pass the preset to
+`HaoCodeConfig` or `Agent`. The SDK uses Chat Completions internally, so the
+normalized config reports `openai_chat`.
+
+```php
+$config = new \HaoCode\Sdk\HaoCodeConfig(
+    providerType: 'deepseek',
+    model: 'deepseek-flash',
+    maxTokens: 4096,
+    allowedTools: [],
+);
+echo \HaoCode\Sdk\HaoCode::query('What is a PHP generator?', $config);
+```
+
+| Model | Input | Context | Maximum output |
+|---|---|---|---|
+| `deepseek-flash` (default) | Text and images | 1M | 384K |
+| `deepseek-v4-pro` | Text | 1M | 384K |
+
+The preset accepts the official `https://api.deepseek.com` root or its `/v1`
+form. A named provider can also use `"type": "deepseek"`. Explicit `apiKey`
+takes precedence over matching provider settings and then `DEEPSEEK_API_KEY`.
+The credential pool uses the `deepseek` bucket. These credentials are separate
+from `OPENAI_API_KEY` and the `openai_chat` pool. Use `openai_chat` with a
+gateway-specific URL and credentials for third-party endpoints.
+
+Passing `providerType: 'deepseek'` defaults thinking to enabled. Explicit
+`thinkingEnabled: false` disables it. With thinking enabled, `thinkingBudget`
+below 4000 selects `low`, 4000 through 31999 selects `high`, and 32000 or more
+selects `max`. Tool-enabled conversations replay the assistant's
+`reasoning_content` across turns. See the [official thinking guide](https://api-docs.deepseek.com/guides/thinking_mode/)
+and [PHP example](../examples/sdk-suite/20-deepseek.php).
 
 ## Standalone packages
 
@@ -554,11 +590,11 @@ $config = new HaoCodeConfig(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `apiKey` | `?string` | `null` | API key for the selected provider. Anthropic may use legacy project/global settings and `ANTHROPIC_API_KEY`; OpenAI wire formats resolve from explicit `apiKey`, the matching provider entry, or `OPENAI_API_KEY` |
-| `model` | `?string` | `null` | Model ID. Anthropic falls back to the configured Claude default; `openai` and `openai_chat` require an explicit model or one in the selected provider entry |
+| `apiKey` | `?string` | `null` | Explicit key, matching provider settings or the selected service’s environment key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`) |
+| `model` | `?string` | `null` | Model ID. Anthropic uses the configured Claude default, official DeepSeek uses `deepseek-flash`, and OpenAI gateways require an explicit or configured model |
 | `baseUrl` | `?string` | `null` | API endpoint URL (for proxies, custom endpoints) |
 | `maxTokens` | `?int` | `null` | Maximum output tokens per response |
-| `providerType` | `?string` | `null` | `anthropic`, `openai`, or `openai_chat` wire format (aliases: `openai_responses` / `responses` → `openai`; `openai_chat_completions` / `chat_completions` → `openai_chat`). **Unknown non-empty values throw at construction** — they never silently map to Anthropic |
+| `providerType` | `?string` | `null` | `anthropic`, `openai`, `openai_chat`, or the `deepseek` preset (aliases: `openai_responses` / `responses` → `openai`; `openai_chat_completions` / `chat_completions` → `openai_chat`). **Unknown non-empty values throw at construction** — they never silently map to Anthropic |
 | `oauthBearer` | `?bool` | `null` | When `true`, treat `apiKey` as an Anthropic OAuth access token: it is sent as `Authorization: Bearer <token>` with the `oauth-2025-04-20` beta flag (merged with the prompt-caching flag) instead of the `x-api-key` header. `null`/`false` keeps the default `x-api-key` behaviour. Anthropic provider only |
 | `headers` | `array<string, string>` | `[]` | Extra HTTP request headers merged into every provider request (e.g. GitHub Copilot's `Editor-Version` / `Copilot-Integration-Id`). A custom value overrides the provider's hardcoded header of the same name (case-insensitive), except `Authorization` / `x-api-key`, which always stay under the SDK's authentication logic. Invalid entries (non-string keys/values, invalid header names, CR/LF) are filtered out |
 
@@ -601,8 +637,8 @@ with `active_provider` when the host must change.
 
 Input budgeting uses the resolved model's limits. An explicit provider or
 runtime `context_window` / `max_tokens` wins; otherwise the built-in model
-catalog supplies facts for known families (for example DeepSeek 128K context
-and 8K output), and the packaged defaults (`HAOCODE_CONTEXT_WINDOW` 200000,
+catalog supplies facts for known families (for example DeepSeek Flash 1M context
+and 384K output), and the packaged defaults (`HAOCODE_CONTEXT_WINDOW` 200000,
 `HAOCODE_MAX_TOKENS` 16384) apply only when the catalog has no entry. The run
 reserves the output limit and a safety margin before sending a request. Models
 known to be text-only refuse image input before a request is made.
@@ -1283,7 +1319,7 @@ APIs with a short-lived sandbox and no model calls.
 | `abortController` | `?AbortController` | `null` | Cancellation handle |
 | `sessionId` | `?string` | `null` | Resume a previous session in `query()`/`stream()` |
 | `continueSession` | `bool` | `false` | Auto-continue latest session in `query()`/`stream()` |
-| `thinkingEnabled` | `bool` | `false` | Enable extended thinking |
+| `thinkingEnabled` | `bool` | `false` | Enable extended thinking. Defaults to `true` with `providerType: 'deepseek'` |
 | `thinkingBudget` | `int` | `10000` | Manual extended-thinking token budget, or (for adaptive-thinking models) the budget used to derive effort when `effort_level` is not set |
 | `memorySummaryLevel` | `string` | `'l0'` | Memory injected into the system prompt: `l0`, `l1`, or `l2` |
 | `memoryStoragePath` | `?string` | `null` | Isolated JSON memory file; defaults to `~/.haocode/memory.json` |
