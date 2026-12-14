@@ -28,6 +28,9 @@ Looking for a ready-to-use desktop application powered by HaoCode? See
 composer require sk-wang/hao-code
 ```
 
+Upgrading from 1.x? Read [Upgrading to 2.0](#upgrading-to-20) before changing
+your Composer constraint.
+
 This installs the PHP SDK only. It does not download Tokimo or any native
 sandbox binaries.
 
@@ -1051,10 +1054,38 @@ Windows. Large implementations keep their existing public class as the API and
 extract a domain collaborator or a domain-named aspect; a `*Concern` suffix is
 not a substitute for a responsibility boundary.
 
+## Upgrading to 2.0
+
+1. Review `HAOCODE_PERMISSION_MODE`, `HAOCODE_THINKING` and
+   `HAOCODE_THINKING_BUDGET` in the PHP process. Both `Agent` and
+   `HaoCodeConfig` read them for omitted or null arguments. To keep the 1.x
+   defaults regardless of the environment, pass `permissionMode: 'default'`,
+   `thinkingEnabled: false` and `thinkingBudget: 10000` explicitly.
+2. Update exhaustive PHP `match` expressions for
+   `RunTerminationReason::StructuredResult` and `RunTerminationReason::GoalUnmet`.
+   Stream consumers should handle `budget_warning` and check a child agent's
+   `tool_result` for its termination reason. History summaries count toward
+   the same budget as the rest of the conversation.
+3. Check how you query tasks. New task records belong to the creating
+   session. Reports should distinguish `stopped` and `failed` from `completed`.
+   Keep a unique business request ID for writes and deduplicate background
+   notices by notice ID across restarts.
+4. Run `composer require "sk-wang/hao-code:^2.0"` and test the application's
+   permission checks, approval recovery and structured responses. Use
+   `StructuredResult::toJson()` when JSON object and array types matter.
+
 ## Version
 
-Published versions are identified by Git tags and Packagist. This source line
-is based on `v1.23.0`. Notable changes since `v1.10.0`:
+Published versions are identified by Git tags and Packagist.
+
+- `v2.0.0` — Adds PHP goal verification, persistent goal state, steering,
+  per-call usage, prompt previews and deferred tool discovery. Structured
+  corrections block repeated business actions. Plan approvals and skills
+  survive interruptions, and team results track the current dispatch.
+  See [Upgrading to 2.0](#upgrading-to-20) and the [SDK guide](docs/SDK.md).
+
+- `v1.24.0`–`v1.24.2` — Improves multi-engine web search, sandbox tool
+  isolation and the selection of messages retained during history compaction.
 
 - `v1.23.0` — Background agents and `run_in_background` Bash commands now report
   themselves when they finish, instead of waiting to be polled, and background
