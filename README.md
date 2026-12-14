@@ -1101,6 +1101,11 @@ not a substitute for a responsibility boundary.
 
 Published versions are identified by Git tags and Packagist.
 
+- `v2.0.1` — Adds the optional [Floo sandbox](docs/SDK.md#floo-backend).
+  File and shell tools share one remote workspace. Resuming an approval
+  reconnects to that workspace without uploading the host project again.
+  The release workflow also fixes macOS builds and Unix checksum filenames.
+
 - `v2.0.0` — Adds PHP goal verification, persistent goal state, steering,
   per-call usage, prompt previews and deferred tool discovery. Structured
   corrections block repeated business actions. Plan approvals and skills
