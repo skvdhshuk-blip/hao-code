@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Agent;
 
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolRegistry;
 use HaoCode\Tools\ToolUseContext;
 
@@ -24,10 +25,28 @@ final class AgentResponseRetryPolicy
      * @param  array<int, ToolCall>  $toolCalls
      * @return array<int, array{id: string, name: string, error: string}>
      */
-    public function findMalformedToolUseFailures(array $toolCalls, ToolUseContext $context): array
+    public function findMalformedToolUseFailures(array $toolCalls, ToolUseContext $context, bool $submitOnly = false): array
     {
-        $failures = [];
+        $names = array_column($toolCalls, 'name');
+        $mixed = count($names) > 1;
+        $batchError = null;
+        if (($submitOnly && ($names !== [SubmitStructuredResultTool::NAME]
+                || ! $this->toolRegistry?->getTool(SubmitStructuredResultTool::NAME) instanceof SubmitStructuredResultTool))
+            || ($mixed && $context->runContext?->responseSchema !== null
+                && in_array(SubmitStructuredResultTool::NAME, $names, true))) {
+            $batchError = 'Submit the corrected answer using SubmitStructuredResult alone. No tools in this batch ran.';
+        } elseif ($mixed && array_intersect(['EnterPlanMode', 'ExitPlanMode'], $names)) {
+            $batchError = 'Change plan mode in a separate tool call. No tools in this batch ran.';
+        }
+        if ($batchError !== null) {
+            return array_map(static fn (ToolCall $call): array => [
+                'id' => $call->id,
+                'name' => $call->name,
+                'error' => $batchError,
+            ], $toolCalls);
+        }
 
+        $failures = [];
         foreach ($toolCalls as $toolCall) {
             $tool = $this->toolRegistry?->getTool($toolCall->name);
             if ($tool === null) {
@@ -127,12 +146,13 @@ final class AgentResponseRetryPolicy
      * @param  array<int, array{id: string, name: string, error: string}>  $failures
      * @return array<int, array{tool_use_id: string, content: string, is_error: bool}>
      */
-    public function buildMalformedToolRetryResults(array $failures): array
+    public function buildMalformedToolRetryResults(array $failures, bool $submitOnly = false): array
     {
-        return array_map(function (array $failure): array {
+        return array_map(function (array $failure) use ($submitOnly): array {
             return [
                 'tool_use_id' => $failure['id'],
-                'content' => $this->buildMalformedToolRetryMessage($failure['name'], $failure['error']),
+                'content' => $submitOnly ? $failure['error']
+                    : $this->buildMalformedToolRetryMessage($failure['name'], $failure['error']),
                 'is_error' => true,
             ];
         }, $failures);

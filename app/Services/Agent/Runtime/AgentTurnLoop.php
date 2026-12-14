@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Agent\Runtime;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Services\Agent\AgentRunOutcome;
 use HaoCode\Services\Agent\ContextBudget;
 use HaoCode\Services\Agent\ReadReceiptVisibility;
@@ -12,13 +13,11 @@ use HaoCode\Services\Agent\TurnInjectionQueue;
 use HaoCode\Sdk\HumanInterrupt;
 use HaoCode\Sdk\HumanInterruptException;
 use HaoCode\Sdk\HumanActionRequest;
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolUseContext;
 
 trait AgentTurnLoop
-{    /**
-     * Original run body, preserved verbatim behind the tracer wrapper in
-     * {@see run()} so span lifecycle stays isolated from the agent logic.
-     */
+{
     private function runInternal(
         string|array|null $userInput,
         ?callable $onTextDelta,
@@ -78,7 +77,13 @@ trait AgentTurnLoop
         $malformedToolInputRetries = [];
         $totalMalformedToolInputRetries = 0;
         $incompleteResponseRetries = 0;
-        $goalVerificationRounds = 0;
+        $answerOnly = $this->forceNoTools;
+        if ($userInput === null && ($termination = $this->turnInjections->takeTermination()) !== null) {
+            if (! $this->reviewSubmission($termination, $turnCount)) {
+                return AgentRunOutcome::terminated($termination['reason'], $termination['text']);
+            }
+            $answerOnly = true;
+        }
         $lastToolErrorFingerprint = null;
         $identicalToolErrorBatches = 0;
         $finalizationReason = null;
@@ -111,13 +116,16 @@ trait AgentTurnLoop
             // every subsequent turn — even after compaction has already cut the context.
             if ($this->contextCompactor->shouldAutoCompact($this->lastTurnInputTokens)) {
                 $this->contextCompactor->compact($this->messageHistory);
+                if ($this->costTracker->shouldStop()) {
+                    return AgentRunOutcome::budgetExhausted($this->costTracker->getSummary());
+                }
             } elseif ($this->contextCompactor->shouldMicroCompact($this->lastTurnInputTokens)) {
                 $this->contextCompactor->microCompact($this->messageHistory);
             }
             // 2. Build the request from the turn-stable system prompt and current history.
             $messages = $this->messageHistory->getMessagesForApi($this->maxContextImages());
             $activeTools = $this->supportsTools()
-                ? ($this->forceNoTools ? $this->structuredOnlyApiTools() : $this->getActiveSkillApiTools())
+                ? ($answerOnly ? $this->structuredOnlyApiTools() : $this->getActiveSkillApiTools())
                 : [];
             $estimatedTokens = ContextBudget::estimateTokens(
                 $systemPrompt,
@@ -126,6 +134,9 @@ trait AgentTurnLoop
             );
             if ($estimatedTokens > $this->maxEstimatedInputTokens) {
                 $this->contextCompactor->compact($this->messageHistory);
+                if ($this->costTracker->shouldStop()) {
+                    return AgentRunOutcome::budgetExhausted($this->costTracker->getSummary());
+                }
                 $messages = $this->messageHistory->getMessagesForApi($this->maxContextImages());
                 $estimatedTokens = ContextBudget::estimateTokens(
                     $systemPrompt,
@@ -145,12 +156,14 @@ trait AgentTurnLoop
                     }
                 }
             }
+            $permissionMode = $this->runContext?->settings->getPermissionMode();
             // 3. Set up streaming tool executor for early tool execution
             $streamingExecutor = new StreamingToolExecutor(
                 toolOrchestrator: $this->toolOrchestrator,
                 toolRegistry: $this->toolRegistry,
                 cancellationToken: $this->cancellationToken,
-                disableEarlyExecution: $this->toolOrchestrator->hasHumanInterruptsConfigured()
+                disableEarlyExecution: $answerOnly || $this->runContext?->responseSchema !== null
+                    || $this->toolOrchestrator->hasHumanInterruptsConfigured()
                     || $this->toolOrchestrator->requiresSequentialToolExecution(),
             );
             $context = $this->toolUseContext ??= new ToolUseContext(
@@ -190,28 +203,19 @@ trait AgentTurnLoop
                     telemetryMessages: $this->messageHistory->getTelemetryMessagesForApi(),
                 );
 
+                $this->lastTurnInputTokens = $this->costTracker->recordResponse(
+                    $processor->getUsage(),
+                    $processor->getModel(),
+                );
                 if ($this->isCancellationRequested()) {
                     $streamingExecutor->cleanup();
 
                     return AgentRunOutcome::cancelled();
                 }
 
-                // 5. Track usage
-                $usage = $this->normalizeUsage($processor->getUsage());
-                $this->recordUsage($usage);
-
-                // 5b. Cost tracking — set model for per-model pricing
-                $responseModel = $processor->getModel();
-                if ($responseModel !== null) {
-                    $this->costTracker->setResponseModel($responseModel);
+                if (! $this->runSteer->isPreemptRequested()) {
+                    $this->turnInjections->acknowledge($messages);
                 }
-                $this->costTracker->addUsage(
-                    $usage['input_tokens'] ?? 0,
-                    $usage['output_tokens'] ?? 0,
-                    $usage['cache_creation_input_tokens'] ?? 0,
-                    $usage['cache_read_input_tokens'] ?? 0,
-                );
-
                 if ($this->costTracker->shouldStop()) {
                     $streamingExecutor->cleanup();
 
@@ -270,31 +274,8 @@ trait AgentTurnLoop
                     $this->messageHistory->addAssistantMessage($assistantMessage);
                     $this->transcriptLifecycle->persistTurn($assistantMessage, []);
 
-                    // The model believes it is done. When the run has a goal, make it
-                    // check its own answer against that goal once before we agree.
-                    $goalCheck = $this->goalVerifier?->instruction(
-                        $processor->getAccumulatedText(),
-                        $goalVerificationRounds,
-                    );
-                    if ($goalCheck !== null) {
-                        $goalVerificationRounds++;
-                        $this->turnInjections->push($goalCheck);
-                        $this->transcriptLifecycle->recordSyntheticUserMessage(
-                            (string) $this->turnInjections->drain(
-                                $turnCount,
-                                $this->sessionManager->getSessionId(),
-                            ),
-                            $this->messageHistory,
-                        );
-                        // Bounded by its own counter, not by maxTurns: a run that is
-                        // already at the limit must still get its check.
-                        $turnCount--;
-
-                        continue;
-                    }
-
-                    // Queue waits until the model would otherwise stop.
-                    if ($this->absorbFollowUpUserText()) {
+                    if ($this->continueAfterAnswer($processor->getAccumulatedText(), $turnCount)) {
+                        $answerOnly = $answerOnly || $this->runContext?->responseSchema !== null;
                         $turnCount--;
 
                         continue;
@@ -309,9 +290,14 @@ trait AgentTurnLoop
                 }
 
                 $malformedToolUseFailures = $retryPolicy
-                    ->findMalformedToolUseFailures($toolCalls, $context);
+                    ->findMalformedToolUseFailures($toolCalls, $context, $answerOnly);
                 if ($malformedToolUseFailures !== []) {
                     $streamingExecutor->cleanup();
+                    // Even an invalid submission ends the business-action phase.
+                    if ($this->runContext?->responseSchema !== null
+                        && in_array(SubmitStructuredResultTool::NAME, array_column($toolCalls, 'name'), true)) {
+                        $answerOnly = true;
+                    }
 
                     $failureSignature = $retryPolicy
                         ->malformedFailureSignature($malformedToolUseFailures);
@@ -327,14 +313,13 @@ trait AgentTurnLoop
                             $malformedToolUseFailures,
                         );
                         $toolResults = $retryPolicy
-                            ->buildMalformedToolRetryResults($malformedToolUseFailures);
+                            ->buildMalformedToolRetryResults($malformedToolUseFailures, $answerOnly);
                         $this->messageHistory->addAssistantMessage($assistantMessage);
                         $this->messageHistory->addToolResultMessage(
                             $toolResults,
-                            $retryPolicy->buildMalformedToolRetryInstruction(
-                                $malformedToolUseFailures,
-                                $signatureRetries,
-                            ),
+                            $answerOnly
+                                ? 'Only correct the answer. Call SubmitStructuredResult alone or return valid JSON.'
+                                : $retryPolicy->buildMalformedToolRetryInstruction($malformedToolUseFailures, $signatureRetries),
                         );
                         $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults);
                         $turnCount--;
@@ -358,6 +343,7 @@ trait AgentTurnLoop
 
                 $this->messageHistory->addAssistantMessage($assistantMessage);
 
+                $settledInterrupt = false;
                 if ($this->toolOrchestrator->hasHumanInterruptsConfigured()) {
                     $blocks = array_map(static fn (ToolCall $call): array => $call->toArray(), $toolCalls);
                     $review = $this->toolOrchestrator->prepareHumanReview($blocks, $context);
@@ -407,6 +393,7 @@ trait AgentTurnLoop
                                 'results' => $toolResults,
                                 'run_snapshot' => $this->buildRunSnapshot($turnCount),
                                 'pending_read_file_state' => $context->getPendingReadFileStateSnapshot(),
+                                'pending_user_text' => $this->turnInjections->drainPersistent(),
                                 'allowed_tools' => $this->effectiveAllowedTools(),
                                 'interrupt_on' => $this->toolOrchestrator->getInterruptOn(),
                                 'enable_ask_user' => $this->toolOrchestrator->isAskUserEnabled(),
@@ -440,6 +427,7 @@ trait AgentTurnLoop
                             'results' => $toolResults,
                             'run_snapshot' => $this->buildRunSnapshot($turnCount),
                             'pending_read_file_state' => $context->getPendingReadFileStateSnapshot(),
+                            'pending_user_text' => $this->turnInjections->drainPersistent(),
                             'allowed_tools' => $this->effectiveAllowedTools(),
                             'interrupt_on' => $this->toolOrchestrator->getInterruptOn(),
                             'enable_ask_user' => $this->toolOrchestrator->isAskUserEnabled(),
@@ -465,6 +453,7 @@ trait AgentTurnLoop
                             throw new HumanInterruptException($interrupt);
                         }
                         $toolResults = $autoResults;
+                        $settledInterrupt = true;
                     }
 
                     ksort($toolResults);
@@ -481,6 +470,9 @@ trait AgentTurnLoop
                 $toolResults = $streamingExecutor->collectResults();
                 }
 
+                if ($permissionMode !== $this->runContext?->settings->getPermissionMode()) {
+                    $systemPrompt = $this->systemPrompt = $this->contextBuilder->buildSystemPrompt();
+                }
                 $modelOverride = $this->toolOrchestrator->getActiveSkillModelOverride();
                 if ($modelOverride !== null) {
                     $this->runContext?->settings->set('model', $modelOverride);
@@ -502,17 +494,18 @@ trait AgentTurnLoop
                 // 8. Feed tool results back, carrying anything owed to the model this turn.
                 // A trailing text block is cache-safe: the single breakpoint sits on the
                 // penultimate message, and this message has not been sent yet.
-                $injected = $this->turnInjections->drain($turnCount, $this->sessionManager->getSessionId());
-                $persistentInjection = $this->turnInjections->drainPersistent();
-                if ($persistentInjection !== null) {
-                    $injected = $injected === null ? $persistentInjection : $injected."\n\n".$persistentInjection;
-                }
+                [$injected, $persistentInjection] = $this->turnInjections->drainForTools(
+                    $turnCount, $this->sessionManager->getSessionId(),
+                );
                 $this->messageHistory->addToolResultMessage($toolResults, $injected);
                 $context->commitReadReceiptBatch();
                 $readReceiptBatchCommitted = true;
 
                 // 9. Record transcript
-                $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults, $persistentInjection);
+                // Auto-settlement has already persisted the assistant and its tool results.
+                if (! $settledInterrupt) {
+                    $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults, $persistentInjection);
+                }
 
                 // Steer waited for this tool batch. It is the next user message,
                 // not a block inside the tool result.
@@ -521,6 +514,12 @@ trait AgentTurnLoop
                 // 9b. A tool may hand control back to the host (ExitPlanMode in return mode).
                 $requestedTermination = $this->turnInjections->takeTermination();
                 if ($requestedTermination !== null) {
+                    if ($this->reviewSubmission($requestedTermination, $turnCount)) {
+                        $answerOnly = true;
+                        $turnCount--;
+
+                        continue;
+                    }
                     $this->hookExecutor?->execute('Stop', [
                         'session_id' => $this->sessionManager->getSessionId(),
                         'turn' => $turnCount,
@@ -584,12 +583,39 @@ trait AgentTurnLoop
             $this->hookExecutor,
             $this->sessionManager,
             fn (): bool => $this->cancellationToken->isCancelled(),
-            fn (array $usage): array => $this->normalizeUsage($usage),
-            function (array $usage): void { $this->recordUsage($usage); },
+            function (int $input, array $messages): void {
+                $this->lastTurnInputTokens = $input;
+                $this->turnInjections->acknowledge($messages);
+            },
             $this->maxContextImages(),
+            fn (string $text): bool => $this->continueAfterAnswer($text, $turnCount, false),
         );
     }
 
+    private function reviewSubmission(array $termination, int $turn): bool
+    {
+        return $termination['reason'] === RunTerminationReason::StructuredResult->value
+            && $this->continueAfterAnswer($termination['text'], $turn, false);
+    }
+
+    private function continueAfterAnswer(string $answer, int $turn, bool $allowTools = true): bool
+    {
+        if ($this->absorbFollowUpUserText()) {
+            return true;
+        }
+        $check = $this->goalVerifier?->review($answer, $allowTools && $this->runContext?->responseSchema === null);
+        if ($check === null) {
+            return false;
+        }
+
+        $this->turnInjections->push($check);
+        $this->transcriptLifecycle->recordSyntheticUserMessage(
+            (string) $this->turnInjections->drain($turn, $this->sessionManager->getSessionId()),
+            $this->messageHistory,
+        );
+
+        return true;
+    }
 
     /**
      * Take steered text as its own user message. Clears the preempt flag.

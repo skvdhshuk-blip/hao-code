@@ -3,7 +3,6 @@
 namespace HaoCode\Sdk;
 
 use HaoCode\Contracts\RunTerminationReason;
-use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentInvocation;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\HumanInterruptCoordinator;
@@ -31,8 +30,8 @@ trait HaoCodeRunStructuredStateMachineConcern
     ): StructuredResult {
         $attempt = 0;
         $lastValidationErrors = [];
-        $lastRawText = '';
         $queryResult = $seedResult;
+        $previousCalls = [];
 
         while (true) {
             if ($queryResult === null) {
@@ -54,36 +53,23 @@ trait HaoCodeRunStructuredStateMachineConcern
                 }
             }
 
-            $lastRawText = $queryResult->text;
-            $parsedOrErrors = self::tryParseStructuredResult($queryResult);
-            if (is_array($parsedOrErrors)) {
-                $lastValidationErrors = $parsedOrErrors;
-                if ($attempt >= $maxRetries) {
-                    throw new StructuredResultValidationException(
-                        'Structured response failed JSON parsing after '.($attempt + 1).
-                        ' attempt(s). Issues: '.implode('; ', $lastValidationErrors),
-                        $lastRawText,
-                        $lastValidationErrors,
-                    );
+            // send() reports per-operation calls but cumulative usage. The
+            // public structured operation includes each correction request.
+            if ($previousCalls !== []) {
+                $queryResult = new QueryResult(...array_replace(get_object_vars($queryResult), [
+                    'calls' => [...$previousCalls, ...$queryResult->calls],
+                ]));
+            }
+            try {
+                return self::parseStructuredResult($queryResult, $schema, $attempt + 1);
+            } catch (StructuredResultValidationException $e) {
+                if ($attempt >= $maxRetries || in_array($queryResult->terminationReason, [
+                    RunTerminationReason::BudgetExhausted, RunTerminationReason::Cancelled, RunTerminationReason::PlanReady,
+                ], true)) {
+                    throw $e;
                 }
-                $attempt++;
-                $queryResult = null;
-                continue;
-            }
-
-            $errors = self::validateAgainstSchema($parsedOrErrors->toArray(), $schema);
-            if ($errors === []) {
-                return $parsedOrErrors;
-            }
-
-            $lastValidationErrors = $errors;
-            if ($attempt >= $maxRetries) {
-                throw new StructuredResultValidationException(
-                    'Structured response failed schema validation after '.($attempt + 1).
-                    ' attempt(s). Violations: '.implode('; ', $errors),
-                    $lastRawText,
-                    $errors,
-                );
+                $lastValidationErrors = $e->validationErrors;
+                $previousCalls = $queryResult->calls;
             }
             $attempt++;
             $queryResult = null;
@@ -133,53 +119,36 @@ trait HaoCodeRunStructuredStateMachineConcern
             "\n\nSchema:\n".$schemaJson;
     }
 
-    /**
-     * @return StructuredResult|list<string>
-     */
-    private static function tryParseStructuredResult(QueryResult $queryResult): StructuredResult|array
+    private static function parseStructuredResult(QueryResult $queryResult, array $schema, int $attempt): StructuredResult
     {
         $text = trim($queryResult->text);
-
-        // Strip markdown code fences if present
         if (str_starts_with($text, '```')) {
             $text = preg_replace('/^```(?:json)?\s*\n?/', '', $text) ?? $text;
             $text = preg_replace('/\n?```\s*$/', '', $text) ?? $text;
         }
 
+        // An associative decode loses the distinction between {} and [].
+        $phase = 'JSON parsing';
         try {
-            $decoded = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($text, false, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($decoded) && ! $decoded instanceof \stdClass) {
+                $errors = ['JSON root must be an object or array, got '.get_debug_type($decoded)];
+            } else {
+                $phase = 'schema validation';
+                $errors = self::validateAgainstSchema($decoded, $schema);
+                if ($errors === []) {
+                    return StructuredResult::fromJson($text, $queryResult);
+                }
+            }
         } catch (\JsonException $e) {
-            return [
-                'JSON syntax error: '.$e->getMessage()
-                .' (raw: '.mb_substr($text, 0, 200).')',
-            ];
+            $errors = ['JSON syntax error: '.$e->getMessage()];
         }
 
-        if (! is_array($decoded)) {
-            return [
-                'JSON root must be an object or array, got '.get_debug_type($decoded)
-                .' (raw: '.mb_substr($text, 0, 200).')',
-            ];
-        }
-
-        return new StructuredResult($decoded, $queryResult->text, $queryResult);
-    }
-
-    /**
-     * Parse JSON or throw (used by interrupt resume paths that already re-entered).
-     */
-    private static function parseStructuredResult(QueryResult $queryResult): StructuredResult
-    {
-        $parsed = self::tryParseStructuredResult($queryResult);
-        if (is_array($parsed)) {
-            throw new StructuredResultValidationException(
-                'Failed to parse structured response as JSON. '.implode('; ', $parsed),
-                $queryResult->text,
-                $parsed,
-            );
-        }
-
-        return $parsed;
+        throw new StructuredResultValidationException(
+            "Structured response failed {$phase} after {$attempt} attempt(s). Violations: ".implode('; ', $errors),
+            $queryResult->text,
+            $errors,
+        );
     }
 
     /**
@@ -228,15 +197,14 @@ trait HaoCodeRunStructuredStateMachineConcern
      *
      * @return list<string>
      */
-    private static function validateAgainstSchema(array $data, array $schema): array
+    private static function validateAgainstSchema(array|\stdClass $data, array $schema): array
     {
         try {
             $schemaObj = json_decode((string) json_encode($schema, JSON_UNESCAPED_SLASHES));
-            $dataObj = json_decode((string) json_encode($data, JSON_UNESCAPED_SLASHES));
             \Swaggest\JsonSchema\Schema::import(
                 $schemaObj,
                 self::safeJsonSchemaContext(),
-            )->in($dataObj, self::safeJsonSchemaContext());
+            )->in($data, self::safeJsonSchemaContext());
 
             return [];
         } catch (\Swaggest\JsonSchema\InvalidValue $e) {
@@ -319,17 +287,5 @@ trait HaoCodeRunStructuredStateMachineConcern
         ?SettingsManager $settings = null,
     ): ?StreamingClient {
         return SdkRunFactory::buildStreamingClient($config, $settings);
-    }
-
-    private static function extractUsage(AgentLoop $loop): array
-    {
-        return [
-            'input_tokens' => $loop->getTotalInputTokens(),
-            'output_tokens' => $loop->getTotalOutputTokens(),
-            'cache_creation_tokens' => $loop->getCacheCreationTokens(),
-            'cache_read_tokens' => $loop->getCacheReadTokens(),
-            'last_turn_input_tokens' => $loop->getLastTurnInputTokens(),
-            'cost_available' => $loop->isCostEstimateAvailable(),
-        ];
     }
 }

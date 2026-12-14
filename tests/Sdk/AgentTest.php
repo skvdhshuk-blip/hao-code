@@ -28,6 +28,28 @@ class AgentTest extends TestCase
         $this->assertTrue($agent->ephemeral);
     }
 
+    public function test_omitted_settings_respect_the_environment_and_explicit_defaults_win(): void
+    {
+        $before = $_SERVER;
+        try {
+            $_SERVER['HAOCODE_PERMISSION_MODE'] = 'plan';
+            $_SERVER['HAOCODE_THINKING'] = 'true';
+            $_SERVER['HAOCODE_THINKING_BUDGET'] = '3210';
+            foreach ([new Agent(), new HaoCodeConfig()] as $options) {
+                $this->assertSame('plan', $options->permissionMode);
+                $this->assertTrue($options->thinkingEnabled);
+                $this->assertSame(3210, $options->thinkingBudget);
+            }
+
+            $config = new HaoCodeConfig(permissionMode: 'default', thinkingEnabled: false, thinkingBudget: 10000);
+            $this->assertSame('default', $config->permissionMode);
+            $this->assertFalse($config->thinkingEnabled);
+            $this->assertSame(10000, $config->thinkingBudget);
+        } finally {
+            $_SERVER = $before;
+        }
+    }
+
     public function test_agent_rejects_unknown_permission_mode(): void
     {
         $this->expectException(\InvalidArgumentException::class);

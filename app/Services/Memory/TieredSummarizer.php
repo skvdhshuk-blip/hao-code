@@ -2,13 +2,14 @@
 
 namespace HaoCode\Services\Memory;
 
+use HaoCode\Services\Agent\ContextBudget;
 use HaoCode\Services\Settings\SettingsManager;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
  * Generate L0/L1/L2 tiered summaries for memory entries.
  *
- * Auto-fallback mode: LLM-generated summaries when API is available,
+ * Remote summaries require explicitly injected provider settings,
  * rule-based truncation otherwise. Supports both Anthropic Messages API
  * and OpenAI Chat Completions wire formats.
  */
@@ -47,11 +48,11 @@ class TieredSummarizer
     }
 
     /**
-     * Count tokens using character-based approximation (4 chars ≈ 1 token).
+     * Use the same multilingual estimate as the context window guard.
      */
     public function countTokens(string $text): int
     {
-        return max(1, (int) ceil(mb_strlen($text) / 4));
+        return max(1, ContextBudget::estimateTextTokens($text));
     }
 
     private function tryLlmSummarize(string $content): ?array
@@ -123,7 +124,7 @@ class TieredSummarizer
             return '';
         }
 
-        if (preg_match('/^(.+?[.!?])\s/s', $text, $matches)) {
+        if (preg_match('/^(.+?(?:[.!?](?=\s)|[。！？]))/su', $text, $matches)) {
             return trim($matches[1]);
         }
 
@@ -132,12 +133,22 @@ class TieredSummarizer
 
     private function truncateToTokens(string $text, int $maxTokens): string
     {
-        $maxChars = $maxTokens * 4;
-        if (mb_strlen($text) <= $maxChars) {
+        if ($this->countTokens($text) <= $maxTokens) {
             return $text;
         }
 
-        return mb_substr($text, 0, $maxChars) . '...';
+        $low = 0;
+        $high = min(mb_strlen($text), $maxTokens * 4);
+        while ($low < $high) {
+            $mid = intdiv($low + $high + 1, 2);
+            if ($this->countTokens(mb_substr($text, 0, $mid).'...') <= $maxTokens) {
+                $low = $mid;
+            } else {
+                $high = $mid - 1;
+            }
+        }
+
+        return mb_substr($text, 0, $low).'...';
     }
 
     /**
@@ -225,55 +236,28 @@ class TieredSummarizer
         return $data['choices'][0]['message']['content'] ?? null;
     }
 
-    /**
-     * Resolve provider config from SettingsManager (honours active_provider),
-     * falling back to env vars and SDK config.
-     *
-     * @return array{apiKey: string, baseUrl: string, model: string, isAnthropic: bool}|null
-     */
+    /** @return array{apiKey: string, baseUrl: string, model: string, isAnthropic: bool}|null */
     private function resolveProviderConfig(): ?array
     {
-        if ($this->settings !== null) {
-            try {
-                $apiKey = $this->settings->getApiKey();
-                $baseUrl = $this->settings->getBaseUrl();
-                $model = $this->settings->getModel();
-                $providerType = $this->settings->getProviderType();
-                $isAnthropic = $providerType === 'anthropic';
-
-                if ($apiKey !== '') {
-                    // For summarization, prefer a faster/cheaper model. If the
-                    // configured model is already a small one, keep it; otherwise
-                    // we still use the configured model since alternative models
-                    // may not be available on the user's provider.
-                    return [
-                        'apiKey' => $apiKey,
-                        'baseUrl' => $baseUrl,
-                        'model' => $model,
-                        'isAnthropic' => $isAnthropic,
-                    ];
-                }
-            } catch (\Throwable) {}
-        }
-
-        // Standalone fallback: environment only. SDK configuration must be
-        // supplied through the injected immutable SettingsManager snapshot.
-        $key = $_ENV['ANTHROPIC_API_KEY'] ?? $_SERVER['ANTHROPIC_API_KEY'] ?? null;
-
-        if (! is_string($key) || $key === '') {
+        // Writing SDK memory must never select a remote endpoint from ambient credentials.
+        if ($this->settings === null) {
             return null;
         }
 
-        $baseUrl = 'https://api.anthropic.com';
-        $model = 'claude-haiku-4-5-20251001';
+        try {
+            $provider = $this->settings->getProviderType();
+            if (! in_array($provider, ['anthropic', 'openai_chat'], true)) {
+                return null;
+            }
 
-        $isAnthropic = str_contains($baseUrl, 'anthropic');
-
-        return [
-            'apiKey' => $key,
-            'baseUrl' => $baseUrl,
-            'model' => $model,
-            'isAnthropic' => $isAnthropic,
-        ];
+            return [
+                'apiKey' => $this->settings->getApiKey(),
+                'baseUrl' => $this->settings->getBaseUrl(),
+                'model' => $this->settings->getModel(),
+                'isAnthropic' => $provider === 'anthropic',
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

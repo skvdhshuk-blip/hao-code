@@ -6,6 +6,7 @@ namespace Tests\Unit;
 
 use HaoCode\Services\Agent\BackgroundAgentManager;
 use HaoCode\Services\Agent\BackgroundCompletionNotifier;
+use HaoCode\Services\Agent\TurnInjectionQueue;
 use PHPUnit\Framework\TestCase;
 
 class BackgroundCompletionNotifierTest extends TestCase
@@ -70,14 +71,21 @@ class BackgroundCompletionNotifierTest extends TestCase
         $this->assertStringContainsString('composer not found', $notice);
     }
 
-    public function test_each_completion_is_reported_only_once(): void
+    public function test_only_a_response_to_the_complete_notice_acknowledges_delivery(): void
     {
         $this->manager->create('agent_once', 'p', 'Explore', 'Once', null, null, null, 'session-a');
         $this->manager->markCompleted('agent_once', 'done');
 
         $notifier = $this->notifier();
-        $this->assertNotNull($notifier(1, 'session-a'));
-        $this->assertNull($notifier(2, 'session-a'));
+        $queue = new TurnInjectionQueue();
+        $queue->addProducer($notifier);
+        $notice = $queue->drain(1, 'session-a');
+        $this->assertNotNull($notice);
+        // A compacted preview can retain the ID but omit the actual result.
+        $queue->acknowledge([['role' => 'user', 'content' => str_replace('done', '...', $notice)]]);
+        $this->assertSame($notice, $queue->drain(2, 'session-a'));
+        $queue->acknowledge([['role' => 'user', 'content' => $notice]]);
+        $this->assertNull($queue->drain(3, 'session-a'));
     }
 
     public function test_it_ignores_completions_owned_by_another_session(): void

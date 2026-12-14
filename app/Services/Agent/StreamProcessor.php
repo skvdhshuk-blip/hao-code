@@ -3,6 +3,7 @@
 namespace HaoCode\Services\Agent;
 
 use HaoCode\Services\Api\StreamEvent;
+use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 
 class StreamProcessor
 {
@@ -219,7 +220,7 @@ class StreamProcessor
         $this->completedToolBlocks[$index] = true;
 
         if ($this->onToolBlockComplete !== null) {
-            $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''));
+            $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''), (string) ($block['name'] ?? ''));
             ($this->onToolBlockComplete)(
                 [
                     'id' => $block['id'],
@@ -290,7 +291,7 @@ class StreamProcessor
         $blocks = [];
         foreach ($this->contentBlocks as $index => $block) {
             if ($block['type'] === 'tool_use') {
-                $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''));
+                $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''), (string) ($block['name'] ?? ''));
                 $blocks[$index] = new ToolCall(
                     id: (string) $block['id'],
                     name: (string) $block['name'],
@@ -341,7 +342,7 @@ class StreamProcessor
             if ($block['type'] === 'text') {
                 $content[] = ['type' => 'text', 'text' => $block['text']];
             } elseif ($block['type'] === 'tool_use') {
-                $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''));
+                $decodedInput = $this->decodeToolInput((string) ($block['input'] ?? ''), (string) ($block['name'] ?? ''));
                 $content[] = [
                     'type' => 'tool_use',
                     'id' => $block['id'],
@@ -380,7 +381,7 @@ class StreamProcessor
     /**
      * @return array{input: array, raw_input: string, input_json_error: ?string}
      */
-    private function decodeToolInput(string $rawInput): array
+    private function decodeToolInput(string $rawInput, string $name): array
     {
         if ($rawInput === '') {
             return [
@@ -390,20 +391,17 @@ class StreamProcessor
             ];
         }
 
-        $decoded = json_decode($rawInput, true);
+        // Tool arguments are PHP arrays. Nested values of a submitted JSON
+        // answer must retain object/array identity through schema validation.
+        $assoc = $name !== SubmitStructuredResultTool::NAME;
+        $decoded = json_decode($rawInput, $assoc);
         if (json_last_error() !== JSON_ERROR_NONE) {
             $repairAttempt = $this->repairControlCharactersInsideJsonStrings($rawInput);
             if ($repairAttempt !== null) {
-                $decoded = json_decode($repairAttempt, true);
-                if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
-                    return [
-                        'input' => $decoded,
-                        'raw_input' => $rawInput,
-                        'input_json_error' => null,
-                    ];
-                }
+                $decoded = json_decode($repairAttempt, $assoc);
             }
-
+        }
+        if (json_last_error() !== JSON_ERROR_NONE) {
             if (! str_ends_with(rtrim($rawInput), '}')) {
                 return [
                     'input' => [],
@@ -419,7 +417,7 @@ class StreamProcessor
             ];
         }
 
-        if (!is_array($decoded)) {
+        if ($assoc ? ! is_array($decoded) : ! $decoded instanceof \stdClass) {
             return [
                 'input' => [],
                 'raw_input' => $rawInput,
@@ -428,7 +426,7 @@ class StreamProcessor
         }
 
         return [
-            'input' => $decoded,
+            'input' => (array) $decoded,
             'raw_input' => $rawInput,
             'input_json_error' => null,
         ];

@@ -23,7 +23,7 @@ final class TeamResultCollector
         foreach ($team['members'] ?? [] as $member) {
             $agent = $this->backgroundAgentManager->refreshStatus($member['agent_id']);
             $status = $agent['status'] ?? 'unknown';
-            $result = $agent['last_result'] ?? null;
+            $result = BackgroundAgentManager::currentResult($agent ?? []);
             $error = $agent['error'] ?? null;
             $waitingForInput = $status === 'waiting_for_input';
             $outcome = match ($status) {
@@ -42,6 +42,9 @@ final class TeamResultCollector
                 'agent_type' => $member['agent_type'] ?? 'general-purpose',
                 'status' => $status,
                 'outcome' => $outcome,
+                'termination_reason' => $outcome === 'pending' ? null : ($agent['termination_reason'] ?? null),
+                'requested_round' => ($agent['active_round'] ?? 1) + ($agent['pending_messages'] ?? 0),
+                'result_round' => $agent['result_round'] ?? ($result !== null ? 1 : null),
                 'result' => $result,
                 'error' => $error,
                 'pending_interrupt' => $waitingForInput ? ($agent['pending_interrupt'] ?? null) : null,

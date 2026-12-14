@@ -2,10 +2,30 @@
 
 namespace Tests\Unit;
 
+use HaoCode\Services\Agent\BackgroundCompletionNotifier;
+use HaoCode\Services\Agent\TurnInjectionQueue;
 use HaoCode\Tools\Bash\BashTool;
 
 trait BashToolTestBackgroundHarvestCompletedConcern
 {
+    public function test_background_bash_notice_can_be_retried_until_received(): void
+    {
+        $result = $this->tool->call([
+            'command' => 'printf delivered',
+            'run_in_background' => true,
+            'timeout' => 5000,
+        ], $this->context);
+        $id = $result->metadata['taskId'];
+        $this->awaitBackgroundStatusFileFor($id);
+        $notifier = new BackgroundCompletionNotifier(fn () => null);
+        $first = $notifier(0, 'test-session', new TurnInjectionQueue());
+        $this->assertStringContainsString('delivered', $first);
+        $retry = new TurnInjectionQueue();
+        $this->assertSame($first, $notifier(0, 'test-session', $retry));
+        $retry->acknowledge([['role' => 'user', 'content' => $first]]);
+        $this->assertNull($notifier(1, 'test-session', $retry));
+    }
+
     public function test_harvest_collects_a_small_output_once_and_reaps_the_task(): void
     {
         $result = $this->tool->call([

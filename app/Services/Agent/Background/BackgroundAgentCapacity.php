@@ -67,10 +67,13 @@ trait BackgroundAgentCapacity
                     'process_token' => null,
                     'status' => 'pending',
                     'pending_messages' => 0,
+                    'active_round' => 1,
+                    'result_round' => null,
                     'stop_requested' => false,
                     'last_message_at' => null,
                     'last_result' => null,
                     'error' => null,
+                    'notice_id' => bin2hex(random_bytes(8)),
                     'completion_notified_at' => null,
                     'worktree_path' => $worktreePath,
                     'worktree_branch' => $worktreeBranch,
@@ -113,10 +116,12 @@ trait BackgroundAgentCapacity
                     "Background agent {$id} is waiting for human input; resume the interrupt first.",
                 );
             }
-            if (in_array($status, ['completed', 'error', 'dead'], true)) {
+            if (($state['stop_requested'] ?? false) || in_array($status, self::TERMINAL, true)) {
                 throw new \InvalidArgumentException("Background agent {$id} is no longer running.");
             }
 
+            $messages = $this->stateStore->read($this->stateStore->mailboxPath($id)) ?? [];
+            $messageCount = count($messages) + 1;
             $entry = [
                 'from' => $from,
                 'summary' => $summary,
@@ -132,8 +137,6 @@ trait BackgroundAgentCapacity
                 );
             }
 
-            $messages = $this->stateStore->read($this->stateStore->mailboxPath($id)) ?? [];
-            $messageCount = count($messages) + 1;
             if ($messageCount > $this->limits->mailboxMaxMessages) {
                 throw new BackgroundAgentBusyException(
                     'mailbox_messages',
@@ -157,7 +160,10 @@ trait BackgroundAgentCapacity
             $this->stateStore->write($this->stateStore->mailboxPath($id), $messages);
             $this->stateStore->write($this->stateStore->statePath($id), $state);
 
-            return $entry + ['pending_messages' => $messageCount];
+            return $entry + [
+                'pending_messages' => $messageCount,
+                'round' => ($state['active_round'] ?? 1) + $messageCount,
+            ];
         });
     }
 
@@ -176,6 +182,11 @@ trait BackgroundAgentCapacity
                 return null;
             }
 
+            // Publish the handoff in the same critical section as dequeue.
+            $popped['round'] = ($state['active_round'] ?? 1) + 1;
+            $state['active_round'] = $popped['round'];
+            $state['status'] = 'running';
+            $state['termination_reason'] = null;
             $state['pending_messages'] = count($messages);
             $state['updated_at'] = time();
             $this->stateStore->write($this->stateStore->mailboxPath($id), $messages);
@@ -214,7 +225,10 @@ trait BackgroundAgentCapacity
             }
             $owner = is_string($state['owner_run_id'] ?? null) ? $state['owner_run_id'] : null;
             if ($owner === $ownerRunId) {
-                $active++;
+                $current = $this->refreshStatus($state['id']);
+                if ($current !== null && ! in_array($current['status'], self::TERMINAL, true)) {
+                    $active++;
+                }
             }
         }
 

@@ -77,6 +77,7 @@ final class AgentRunContext
         ?BudgetLedger $budgetLedger = null,
         bool $inheritAgentId = true,
         ?string $contextPreset = null,
+        bool $sameRun = false,
     ): self
     {
         $readOnly ??= $this->readOnly;
@@ -94,7 +95,7 @@ final class AgentRunContext
             $projectDirectory,
             $settings,
             $skillLoader,
-            $this->cancellationToken->fork(),
+            $sameRun ? $this->cancellationToken : $this->cancellationToken->fork(),
             $interruptOn ?? $this->interruptOn,
             $this->enableAskUser,
             $inheritAgentId ? ($agentId ?? $this->agentId) : $agentId,
@@ -120,7 +121,7 @@ final class AgentRunContext
             $contextPreset ?? $this->contextPreset,
             // A nested agent hands its plan back to its caller; it never flips a
             // permission mode, not even its own clone of the settings.
-            'return',
+            $sameRun && ! $readOnly ? $this->planExitMode : 'return',
             $this->hitlStructuredRunner,
         );
     }

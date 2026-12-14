@@ -19,6 +19,17 @@ class StructuredResult implements \ArrayAccess, \Stringable
 {
     private readonly array $data;
 
+    private ?string $sourceJson = null;
+
+    /** @internal Preserve the validated JSON shape independently of the PHP array view. */
+    public static function fromJson(string $json, QueryResult $queryResult): self
+    {
+        $result = new self(json_decode($json, true, 512, JSON_THROW_ON_ERROR), $queryResult->text, $queryResult);
+        $result->sourceJson = $json;
+
+        return $result;
+    }
+
     /** @api */
     public readonly string $rawText;
 
@@ -55,7 +66,7 @@ class StructuredResult implements \ArrayAccess, \Stringable
     public function toJson(int $flags = 0): string
     {
         return json_encode(
-            $this->data,
+            $this->sourceJson === null ? $this->data : json_decode($this->sourceJson, false, 512, JSON_THROW_ON_ERROR),
             $flags | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
     }

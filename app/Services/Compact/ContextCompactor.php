@@ -4,6 +4,7 @@ namespace HaoCode\Services\Compact;
 
 use HaoCode\Services\Agent\MessageHistory;
 use HaoCode\Services\Agent\QueryEngine;
+use HaoCode\Services\Cost\CostTracker;
 use HaoCode\Services\Hooks\HookExecutor;
 use HaoCode\Services\Session\SessionManager;
 
@@ -96,6 +97,7 @@ class ContextCompactor
         ?int $contextWindow = null,
         ?int $maxEstimatedInputTokens = null,
         private readonly ?SessionManager $sessionManager = null,
+        private readonly ?CostTracker $costTracker = null,
     ) {
         $this->updateLimits($contextWindow, $maxEstimatedInputTokens);
     }
@@ -460,12 +462,15 @@ class ContextCompactor
                 toolsOverride: [],
             );
 
-            $text = $processor->getAccumulatedText();
-
-            return !empty($text) ? $text : null;
         } catch (\Throwable) {
             return null;
         }
+
+        // A ledger failure must propagate, not trigger a free basic summary.
+        $this->costTracker?->recordResponse($processor->getUsage(), $processor->getModel());
+        $text = $processor->getAccumulatedText();
+
+        return $text !== '' ? $text : null;
     }
 
     /**

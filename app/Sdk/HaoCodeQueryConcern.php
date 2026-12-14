@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Services\Agent\AgentInvocationResult;
 use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\HumanInterruptCoordinator;
@@ -233,6 +234,25 @@ trait HaoCodeQueryConcern
         );
     }
 
+    private static function interruptSnapshot(array $checkpoint, QueryResult|Message|null $child): array
+    {
+        $runSnapshot = is_array($checkpoint['run_snapshot'] ?? null) ? $checkpoint['run_snapshot'] : [];
+        if (is_array($checkpoint['allowed_tools'] ?? null)) {
+            $runSnapshot['allowed_tools'] = $checkpoint['allowed_tools'];
+        }
+
+        // Both checkpoints include the same pre-interrupt work. The resumed
+        // child has already added its own calls to those cumulative totals.
+        if ($child !== null) {
+            foreach (['input_tokens', 'output_tokens', 'cache_creation_tokens', 'cache_read_tokens'] as $key) {
+                $runSnapshot['total_'.$key] = max($runSnapshot['total_'.$key] ?? 0, $child->usage[$key] ?? 0);
+            }
+            $runSnapshot['estimated_cost_usd'] = max($runSnapshot['estimated_cost_usd'] ?? 0, $child->cost ?? 0);
+        }
+
+        return $runSnapshot;
+    }
+
     /**
      * Resolve a durable interrupt and continue the original session.
      *
@@ -245,6 +265,16 @@ trait HaoCodeQueryConcern
         string $interruptId,
         array $decisions,
         ?HaoCodeConfig $config = null,
+    ): QueryResult|StructuredResult {
+        return self::continueInterrupt($sessionId, $interruptId, $decisions, $config);
+    }
+
+    private static function continueInterrupt(
+        string $sessionId,
+        string $interruptId,
+        array $decisions,
+        ?HaoCodeConfig $config,
+        ?QueryResult $resumedChild = null,
     ): QueryResult|StructuredResult {
         if ($config === null) {
             throw new \InvalidArgumentException(
@@ -259,11 +289,8 @@ trait HaoCodeQueryConcern
         $pendingInterrupt = HumanInterrupt::fromArray($state['interrupt'] ?? []);
         HumanInterruptCoordinator::assertValidDecisions($pendingInterrupt, $decisions);
         $parentLink = $sessionManager->findInterruptParentLink($sessionId, $interruptId);
-        $runSnapshot = is_array($checkpoint['run_snapshot'] ?? null) ? $checkpoint['run_snapshot'] : [];
-        if (is_array($checkpoint['allowed_tools'] ?? null)) {
-            $runSnapshot['allowed_tools'] = $checkpoint['allowed_tools'];
-        }
-        $resumeConfig = self::restoreInterruptRunConfig($config, $pendingInterrupt, $runSnapshot, $checkpoint);
+        $runSnapshot = self::interruptSnapshot($checkpoint, $resumedChild);
+        $resumeConfig = self::restoreInterruptRunConfig($config, $pendingInterrupt, $runSnapshot, $checkpoint, $parentLink);
         $conversation = self::resumeWithSnapshot($sessionId, $resumeConfig, $runSnapshot);
         try {
             try {
@@ -292,14 +319,18 @@ trait HaoCodeQueryConcern
                 ($checkpoint['operation'] ?? null) !== 'structured',
             );
             if ($parentLink !== null) {
-                $parentResult = self::resumeInterrupt(
+                $parentResult = self::continueInterrupt(
                     (string) $parentLink['parent_session_id'],
                     (string) $parentLink['parent_interrupt_id'],
-                    [HumanDecision::respond((string) $parentLink['parent_action_id'], $result->text)],
+                    [HumanDecision::respond(
+                        (string) $parentLink['parent_action_id'],
+                        AgentInvocationResult::childToolResult($result->text, $result->terminationReason),
+                    )],
                     $config,
+                    $result,
                 );
 
-                self::completeBackgroundInterruptOwner($pendingInterrupt, $result->text, $runSnapshot);
+                self::completeBackgroundInterruptOwner($pendingInterrupt, $result, $runSnapshot);
 
                 return self::propagateManagedWorktreeResult($parentResult, $result);
             }
@@ -320,12 +351,12 @@ trait HaoCodeQueryConcern
                     maxRetries: max(0, $resumeConfig->structuredMaxRetries),
                     seedResult: $result,
                 );
-                self::completeBackgroundInterruptOwner($pendingInterrupt, $result->text, $runSnapshot);
+                self::completeBackgroundInterruptOwner($pendingInterrupt, $structuredResult->queryResult ?? $result, $runSnapshot);
 
                 return $structuredResult;
             }
 
-            self::completeBackgroundInterruptOwner($pendingInterrupt, $result->text, $runSnapshot);
+            self::completeBackgroundInterruptOwner($pendingInterrupt, $result, $runSnapshot);
 
             return $result;
         } finally {
@@ -347,6 +378,16 @@ trait HaoCodeQueryConcern
         array $decisions,
         ?HaoCodeConfig $config = null,
     ): \Generator {
+        yield from self::continueInterruptStream($sessionId, $interruptId, $decisions, $config);
+    }
+
+    private static function continueInterruptStream(
+        string $sessionId,
+        string $interruptId,
+        array $decisions,
+        ?HaoCodeConfig $config,
+        ?Message $resumedChild = null,
+    ): \Generator {
         if ($config === null) {
             throw new \InvalidArgumentException(
                 'HaoCodeConfig is required to resume an interrupt so the original tool and sandbox boundary can be restored.',
@@ -360,11 +401,8 @@ trait HaoCodeQueryConcern
         $pendingInterrupt = HumanInterrupt::fromArray($state['interrupt'] ?? []);
         HumanInterruptCoordinator::assertValidDecisions($pendingInterrupt, $decisions);
         $parentLink = $sessionManager->findInterruptParentLink($sessionId, $interruptId);
-        $runSnapshot = is_array($checkpoint['run_snapshot'] ?? null) ? $checkpoint['run_snapshot'] : [];
-        if (is_array($checkpoint['allowed_tools'] ?? null)) {
-            $runSnapshot['allowed_tools'] = $checkpoint['allowed_tools'];
-        }
-        $resumeConfig = self::restoreInterruptRunConfig($config, $pendingInterrupt, $runSnapshot, $checkpoint);
+        $runSnapshot = self::interruptSnapshot($checkpoint, $resumedChild);
+        $resumeConfig = self::restoreInterruptRunConfig($config, $pendingInterrupt, $runSnapshot, $checkpoint, $parentLink);
         $conversation = self::resumeWithSnapshot($sessionId, $resumeConfig, $runSnapshot);
         try {
             $final = null;
@@ -409,16 +447,20 @@ trait HaoCodeQueryConcern
                 $runSnapshot,
             );
             if ($parentLink !== null) {
-                foreach (self::streamResumeInterrupt(
+                foreach (self::continueInterruptStream(
                     (string) $parentLink['parent_session_id'],
                     (string) $parentLink['parent_interrupt_id'],
-                    [HumanDecision::respond((string) $parentLink['parent_action_id'], $final->text)],
+                    [HumanDecision::respond(
+                        (string) $parentLink['parent_action_id'],
+                        AgentInvocationResult::childToolResult($final->text, $final->terminationReason),
+                    )],
                     $config,
+                    $final,
                 ) as $parentMessage) {
                     if ($parentMessage->isResult()) {
                         self::completeBackgroundInterruptOwner(
                             $pendingInterrupt,
-                            $final->text ?? '',
+                            $final,
                             $runSnapshot,
                         );
                         $conversation->close();
@@ -469,7 +511,7 @@ trait HaoCodeQueryConcern
 
                     return;
                 }
-                self::completeBackgroundInterruptOwner($pendingInterrupt, $structured->rawText, $runSnapshot);
+                self::completeBackgroundInterruptOwner($pendingInterrupt, $structured->queryResult ?? $seed, $runSnapshot);
                 $conversation->close();
                 yield Message::result(
                     text: $structured->rawText,
@@ -481,7 +523,7 @@ trait HaoCodeQueryConcern
 
                 return;
             }
-            self::completeBackgroundInterruptOwner($pendingInterrupt, $final->text ?? '', $runSnapshot);
+            self::completeBackgroundInterruptOwner($pendingInterrupt, $final, $runSnapshot);
             $conversation->close();
             yield $final;
         } finally {

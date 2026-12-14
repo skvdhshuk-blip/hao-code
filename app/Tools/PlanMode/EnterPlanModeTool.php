@@ -29,8 +29,10 @@ class EnterPlanModeTool extends BaseTool
 
     public function call(array $input, ToolUseContext $context): ToolResult
     {
-        // The mode itself is enforced by the permission system; this only tells the
-        // model where to draft, since the plan file is the one path it may write.
+        if ($context->runContext === null) {
+            return ToolResult::error('Entering plan mode requires an active run.');
+        }
+        $context->runContext->settings->set('permission_mode', 'plan');
         $path = $context->planFilePath;
         $where = is_string($path) && $path !== ''
             ? "Write and refine the plan in {$path}, the only file you may modify in plan mode. "
@@ -50,6 +52,7 @@ class EnterPlanModeTool extends BaseTool
 
     public function isConcurrencySafe(array $input): bool
     {
-        return true;
+        // A fork cannot change the parent run's permissions.
+        return false;
     }
 }

@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Services\Agent\AgentInvocationResult;
 use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\MessageHistory;
@@ -96,7 +97,7 @@ trait ConversationStreamResumeInterruptConcern
                 },
                 terminalMessage: fn ($outcome): Message => Message::result(
                     $outcome->text,
-                    self::extractUsage($this->loop),
+                    AgentInvocationResult::usageFor($this->loop),
                     $this->loop->getEstimatedCost(),
                     $this->loop->getSessionManager()->getSessionId(),
                     $outcome->terminationReason,
@@ -188,11 +189,21 @@ trait ConversationStreamResumeInterruptConcern
                 'agent_type' => $this->loop->getRunContext()?->agentType,
                 'context_preset' => $this->loop->getRunContext()?->contextPreset,
                 'read_only' => $this->loop->getRunContext()?->readOnly ?? false,
+                'plan_exit_mode' => $this->loop->getRunContext()?->planExitMode,
             ],
             static fn (mixed $value): bool => $value !== null && $value !== '',
         );
 
         $runConfig = $this->configWithSandboxLease($sandboxLease);
+        // A resumed loop may have entered or left plan mode. Rebuild this
+        // handle with its actual mode, including the matching approval gates.
+        $mode = $resumedUsage['permission_mode'] ?? null;
+        if (in_array($mode, ['plan', 'default'], true) && ! $resumeSnapshot['read_only']
+            && $mode !== $runConfig->permissionMode) {
+            $values = get_object_vars($runConfig);
+            $values['permissionMode'] = $mode;
+            $runConfig = new HaoCodeConfig(...$values);
+        }
         $this->run->close();
         $this->run = SdkRunFactory::create(
             $runConfig,
@@ -317,19 +328,6 @@ trait ConversationStreamResumeInterruptConcern
         return is_numeric($value) ? max(0, (int) $value) : 0;
     }
 
-    /** @return array<string, int|bool> */
-    private static function extractUsage(AgentLoop $loop): array
-    {
-        return [
-            'input_tokens' => $loop->getTotalInputTokens(),
-            'output_tokens' => $loop->getTotalOutputTokens(),
-            'cache_creation_tokens' => $loop->getCacheCreationTokens(),
-            'cache_read_tokens' => $loop->getCacheReadTokens(),
-            'last_turn_input_tokens' => $loop->getLastTurnInputTokens(),
-            'cost_available' => $loop->isCostEstimateAvailable(),
-        ];
-    }
-
     /**
      * Load a previous session's message history into this conversation.
      *
@@ -387,7 +385,10 @@ trait ConversationStreamResumeInterruptConcern
                 }
             } elseif (in_array($type, ['interrupt_resolved', 'interrupt_cancelled'], true)
                 && ! empty($entry['tool_results'])) {
-                $loadedHistory->addToolResultMessage($entry['tool_results']);
+                $loadedHistory->addToolResultMessage(
+                    $entry['tool_results'],
+                    is_string($entry['user_text'] ?? null) ? $entry['user_text'] : null,
+                );
             } elseif ($type === 'compaction') {
                 $replacement = is_array($entry['replacement'] ?? null)
                     ? array_values($entry['replacement'])

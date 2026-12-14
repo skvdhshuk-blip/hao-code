@@ -16,7 +16,7 @@ class TaskCreateTool extends BaseTool
 
     public function description(): string
     {
-        return 'Create a new background task to track progress. Tasks have status (pending/in_progress/completed) and can be monitored.';
+        return 'Create a persistent task to track progress. This does not start a background process.';
     }
 
     public function inputSchema(): ToolInputSchema
@@ -38,6 +38,7 @@ class TaskCreateTool extends BaseTool
             subject: $input['subject'],
             activeForm: $input['activeForm'],
             description: $input['description'] ?? null,
+            ownerSessionId: $context->sessionId,
         );
 
         return ToolResult::success(

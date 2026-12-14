@@ -13,11 +13,17 @@ class LspClient
     /**
      * Get or create an LSP server process.
      */
-    public static function getServer(string $language): ?LspServerProcess
+    public static function getServer(string $language, ?string $workspace = null): ?LspServerProcess
     {
-        if (isset(self::$servers[$language])) {
-            return self::$servers[$language];
+        $root = realpath($workspace ?? (getcwd() ?: '.'));
+        if ($root === false || ! is_dir($root)) {
+            throw new \RuntimeException('LSP workspace directory is unavailable.');
         }
+        $key = $language."\0".$root;
+        if (isset(self::$servers[$key]) && self::$servers[$key]->isRunning()) {
+            return self::$servers[$key];
+        }
+        unset(self::$servers[$key]);
 
         $command = self::getServerCommand($language);
         if ($command === null) {
@@ -25,8 +31,9 @@ class LspClient
         }
 
         $server = new LspServerProcess($command);
-        if ($server->initialize(getcwd())) {
-            self::$servers[$language] = $server;
+        if ($server->initialize($root)) {
+            self::$servers[$key] = $server;
+
             return $server;
         }
 
@@ -45,7 +52,7 @@ class LspClient
                 ['typescript-language-server', '--stdio'],
                 ['npx', 'typescript-language-server', '--stdio'],
             ]),
-            'php' => self::findCommand([['phpactor'], ['phan']]),
+            'php' => self::findCommand([['phpactor', 'language-server'], ['phan', '--language-server-on-stdin']]),
             'python', 'py' => self::findCommand([['pylsp'], ['pyright-langserver', '--stdio'], ['pyright']]),
             'go' => self::findCommand([['gopls']]),
             'rust' => self::findCommand([['rust-analyzer']]),

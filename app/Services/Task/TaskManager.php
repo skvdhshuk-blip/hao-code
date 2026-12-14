@@ -26,8 +26,12 @@ class TaskManager
         $this->mutateTasks(static fn (array &$tasks) => null);
     }
 
-    public function create(string $subject, string $activeForm, ?string $description = null): Task
-    {
+    public function create(
+        string $subject,
+        string $activeForm,
+        ?string $description = null,
+        ?string $ownerSessionId = null,
+    ): Task {
         for ($attempt = 0; $attempt < 10; $attempt++) {
             try {
                 return $this->createWithId(
@@ -35,6 +39,7 @@ class TaskManager
                     subject: $subject,
                     activeForm: $activeForm,
                     description: $description,
+                    ownerSessionId: $ownerSessionId,
                 );
             } catch (\InvalidArgumentException $e) {
                 if (! str_contains($e->getMessage(), 'already exists')) {
@@ -46,11 +51,16 @@ class TaskManager
         throw new \RuntimeException('Unable to allocate a unique task ID.');
     }
 
-    public function createWithId(string $id, string $subject, string $activeForm, ?string $description = null): Task
-    {
+    public function createWithId(
+        string $id,
+        string $subject,
+        string $activeForm,
+        ?string $description = null,
+        ?string $ownerSessionId = null,
+    ): Task {
         $id = StateIdentifier::taskId($id);
 
-        return $this->mutateTasks(function (array &$tasks) use ($id, $subject, $activeForm, $description): Task {
+        return $this->mutateTasks(function (array &$tasks) use ($id, $subject, $activeForm, $description, $ownerSessionId): Task {
             if (isset($tasks[$id])) {
                 throw new \InvalidArgumentException("Task '{$id}' already exists.");
             }
@@ -64,6 +74,7 @@ class TaskManager
                 status: 'pending',
                 createdAt: $timestamp,
                 updatedAt: $timestamp,
+                ownerSessionId: $ownerSessionId,
             );
             $tasks[$id] = $task;
 
@@ -71,25 +82,24 @@ class TaskManager
         });
     }
 
-    public function get(string $id): ?Task
+    public function get(string $id, ?string $sessionId = null): ?Task
     {
         $id = StateIdentifier::taskId($id);
         $tasks = $this->readTasks();
 
-        return $tasks[$id] ?? null;
+        $task = $tasks[$id] ?? null;
+
+        return $task?->visibleTo($sessionId) ? $task : null;
     }
 
     /**
      * @return Task[]
      */
-    public function list(?string $status = null): array
+    public function list(?string $status = null, ?string $sessionId = null): array
     {
-        $tasks = array_values($this->readTasks());
-        if ($status !== null && $status !== '') {
-            $tasks = array_values(array_filter($tasks, fn (Task $task): bool => $task->status === $status));
-        }
-
-        return $tasks;
+        return array_values(array_filter($this->readTasks(), static fn (Task $task): bool =>
+            $task->visibleTo($sessionId) && ($status === null || $status === '' || $task->status === $status)
+        ));
     }
 
     public function update(string $id, string $status, ?string $result = null): ?Task
@@ -123,12 +133,16 @@ class TaskManager
         array $expectedStatuses,
         string $status,
         ?string $result = null,
+        ?string $sessionId = null,
     ): ?Task {
         $id = StateIdentifier::taskId($id);
 
-        return $this->mutateTasks(function (array &$tasks) use ($id, $expectedStatuses, $status, $result): ?Task {
+        return $this->mutateTasks(function (array &$tasks) use ($id, $expectedStatuses, $status, $result, $sessionId): ?Task {
             $task = $tasks[$id] ?? null;
-            if ($task === null || ! in_array($task->status, $expectedStatuses, true)) {
+            if (! $task?->visibleTo($sessionId)) {
+                return null;
+            }
+            if (! in_array($task->status, $expectedStatuses, true)) {
                 return $task;
             }
 
@@ -142,9 +156,9 @@ class TaskManager
         });
     }
 
-    public function stop(string $id): ?Task
+    public function stop(string $id, ?string $sessionId = null): ?Task
     {
-        return $this->update($id, 'completed', 'Stopped by user');
+        return $this->transition($id, ['pending', 'in_progress'], 'stopped', 'Stopped by user', $sessionId);
     }
 
     public function remove(string $id): bool

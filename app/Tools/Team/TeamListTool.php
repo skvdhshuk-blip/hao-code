@@ -76,13 +76,14 @@ DESC;
             $agent = $this->backgroundAgentManager->refreshStatus($agentId);
             $status = $agent['status'] ?? 'unknown';
             $pending = $agent['pending_messages'] ?? 0;
-            $pendingLabel = $status === 'waiting_for_input'
-                ? 'resume interrupt required'
-                : ($pending > 0 ? "{$pending} msgs queued" : 'idle');
+            $line = "  {$member['role']} [{$agentId}] {$status}";
+            if ($status === 'waiting_for_input') {
+                $line .= ' · resume interrupt required';
+            } elseif ($pending > 0) {
+                $line .= " · {$pending} msgs queued";
+            }
 
-            $line = "  {$member['role']} [{$agentId}] {$status} · {$pendingLabel}";
-
-            $lastResult = $agent['last_result'] ?? null;
+            $lastResult = BackgroundAgentManager::currentResult($agent ?? []);
             if ($lastResult !== null && trim($lastResult) !== '') {
                 $preview = mb_substr(trim(str_replace("\n", ' ', $lastResult)), 0, 80);
                 $line .= "\n    last: \"{$preview}\"";

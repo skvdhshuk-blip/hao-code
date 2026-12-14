@@ -20,7 +20,7 @@ class TaskListTool extends BaseTool
 
     public function description(): string
     {
-        return 'List all tasks, optionally filtered by status.';
+        return 'List tasks visible to this session, optionally filtered by status.';
     }
 
     public function inputSchema(): ToolInputSchema
@@ -28,26 +28,32 @@ class TaskListTool extends BaseTool
         return ToolInputSchema::make([
             'type' => 'object',
             'properties' => [
-                'status' => ['type' => 'string', 'description' => 'Filter by status: pending, in_progress, completed'],
+                'status' => ['type' => 'string', 'description' => 'Filter by status: pending, in_progress, completed, failed, stopped'],
             ],
         ]);
     }
 
     public function call(array $input, ToolUseContext $context): ToolResult
     {
-        $tasks = $this->taskManager->list($input['status'] ?? null);
+        $agents = [];
+        foreach ($this->backgroundAgentManager->list() as $agent) {
+            if (($agent['owner_run_id'] ?? $context->sessionId) !== $context->sessionId) {
+                continue;
+            }
+            $agents[$agent['id']] = $this->backgroundAgentManager->refreshStatus($agent['id']);
+        }
+        $tasks = $this->taskManager->list($input['status'] ?? null, $context->sessionId);
 
         if (empty($tasks)) {
             return ToolResult::success('No tasks found.');
         }
 
         $lines = ["Tasks (" . count($tasks) . "):"];
-        $backgroundAgents = $this->backgroundAgentManager;
         foreach ($tasks as $task) {
             $age = time() - $task->createdAt;
             $status = $task->status;
             $details = [];
-            $agent = $backgroundAgents->get($task->id);
+            $agent = $agents[$task->id] ?? null;
             if ($agent !== null) {
                 $details[] = 'agent:' . ($agent['status'] ?? 'unknown');
                 $pending = (int) ($agent['pending_messages'] ?? 0);

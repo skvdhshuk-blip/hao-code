@@ -48,6 +48,8 @@ final class AgentRunSnapshotBuilder
             'agent_type' => $runContext?->agentType,
             'context_preset' => $runContext?->contextPreset,
             'read_only' => $runContext?->readOnly ?? false,
+            'permission_mode' => $runContext?->settings->getPermissionMode()->value,
+            'plan_exit_mode' => $runContext?->planExitMode ?? 'return',
             'max_turns_remaining' => max(1, $maxTurns - $turnCount),
             'allowed_tools' => $allowedTools,
             'active_skill_allowed_tools' => $activeSkillAllowedTools,

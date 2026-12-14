@@ -126,7 +126,7 @@ class ContextBuilder
         // tells the model how to consume them. The listing alone is not enough:
         // without this protocol the model will either ignore matching skills
         // or bulk-load every reference/script in a skill directory.
-        $skillDescs = $this->skillLoader->getSkillDescriptions();
+        $skillDescs = $this->toolRegistry->has('Skill') ? $this->skillLoader->getSkillDescriptions() : '';
         if ($skillDescs) {
             $fragments[] = $this->fragment(
                 'skills',
@@ -307,15 +307,16 @@ PROMPT;
         if ($entries !== []) {
             $header = 'Reference data learned in previous sessions. It may be stale or incorrect; prefer the current user request and verified evidence.';
             $lines = [$header];
-            $length = strlen($header);
+            $length = mb_strlen($header);
 
             foreach ($entries as $key => $content) {
                 $line = "- {$key}: {$content}";
-                if ($length + strlen($line) > self::MAX_LONG_TERM_MEMORY_CHARS) {
-                    break;
+                $lineLength = 1 + mb_strlen($line);
+                if ($length + $lineLength > self::MAX_LONG_TERM_MEMORY_CHARS) {
+                    continue;
                 }
                 $lines[] = $line;
-                $length += strlen($line);
+                $length += $lineLength;
             }
 
             $prompt .= "\n\n# Long-Term Memory\n\n".implode("\n", $lines);

@@ -248,7 +248,7 @@ final class SessionInterruptLifecycle
     }
 
     /** @internal */
-    public function resolveInterrupt(string $interruptId, array $toolResults): void
+    public function resolveInterrupt(string $interruptId, array $toolResults, ?string $userText = null): void
     {
         $handle = @fopen($this->sessionFilePath(), 'c+');
         if ($handle === false) {
@@ -271,6 +271,7 @@ final class SessionInterruptLifecycle
                 'cwd' => $latest['cwd'] ?? $this->currentCwd(),
                 'type' => 'interrupt_resolved',
                 'interrupt' => $latest['interrupt'],
+                'user_text' => $userText,
                 'tool_results' => $toolResults,
             ]);
         } finally {

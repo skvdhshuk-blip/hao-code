@@ -9,9 +9,6 @@ use HaoCode\Tools\ToolUseContext;
 
 class TodoWriteTool extends BaseTool
 {
-    /** @var array<int, array{content: string, status: string, activeForm: string}> */
-    private array $todos = [];
-
     public function name(): string
     {
         return 'TodoWrite';
@@ -20,7 +17,7 @@ class TodoWriteTool extends BaseTool
     public function description(): string
     {
         return <<<DESC
-Use this tool to create and manage a structured task list for your current coding session.
+Show the current plan as a checklist in this conversation. Use TaskCreate for a persistent TaskList entry.
 
 Usage notes:
 - Use this tool proactively for complex multi-step tasks
@@ -56,10 +53,13 @@ DESC;
 
     public function call(array $input, ToolUseContext $context): ToolResult
     {
-        $this->todos = $input['todos'];
+        $todos = $input['todos'];
+        if (count(array_filter($todos, static fn (array $todo): bool => $todo['status'] === 'in_progress')) > 1) {
+            return ToolResult::error('Only one todo can be in progress at a time.');
+        }
 
         $output = "Todo list updated:\n";
-        foreach ($this->todos as $i => $todo) {
+        foreach ($todos as $i => $todo) {
             $num = $i + 1;
             $status = match ($todo['status']) {
                 'completed' => '✓',
@@ -69,7 +69,7 @@ DESC;
             $output .= "  {$status} {$num}. {$todo['content']}\n";
         }
 
-        return ToolResult::success($output);
+        return ToolResult::success($output, data: ['todos' => $todos]);
     }
 
     public function isReadOnly(array $input): bool

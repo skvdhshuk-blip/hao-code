@@ -370,6 +370,9 @@ trait SdkE2ETestTestForegroundWorktreeAgentFinalizesAndReportsAfterInterruptResu
             + (strlen($invalid) + strlen($valid)) * 15
         ) / 1_000_000;
         $this->assertNotNull($result->queryResult);
+        $calls = $result->queryResult->calls;
+        $this->assertSame([32, 32], array_column($calls, 'input_tokens'));
+        $this->assertSame([strlen($invalid), strlen($valid)], array_column($calls, 'output_tokens'));
         $this->assertEqualsWithDelta(
             $expectedCost,
             $result->queryResult->cost,

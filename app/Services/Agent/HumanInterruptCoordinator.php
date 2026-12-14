@@ -8,6 +8,8 @@ use HaoCode\Sdk\HumanInterrupt;
 use HaoCode\Sdk\HumanInterruptException;
 use HaoCode\Services\Session\SessionManager;
 use HaoCode\Services\Run\ToolExecutionState;
+use HaoCode\Tools\ToolOutcome;
+use HaoCode\Tools\ToolResult;
 use HaoCode\Tools\ToolUseContext;
 
 /** @internal */
@@ -53,6 +55,9 @@ final class HumanInterruptCoordinator
             $interrupt = HumanInterrupt::fromArray($claim['interrupt'] ?? []);
             $checkpoint = is_array($claim['checkpoint'] ?? null) ? $claim['checkpoint'] : [];
             $this->restoreCheckpointPolicy($checkpoint);
+            if (is_string($checkpoint['pending_user_text'] ?? null)) {
+                $context->turnInjections?->pushPersistent($checkpoint['pending_user_text']);
+            }
             if ($onClaimed !== null) {
                 $onClaimed();
             }
@@ -92,6 +97,19 @@ final class HumanInterruptCoordinator
                     continue;
                 }
                 if ($decision->type === 'respond') {
+                    if ($decision->response instanceof ToolResult) {
+                        $child = $decision->response;
+                        $results[$index] = $child->toApiFormat($id);
+                        $this->tools->settlePreparedToolBlock($block, match ($child->outcome()) {
+                            ToolOutcome::Completed => ToolExecutionState::Completed,
+                            ToolOutcome::Failed => ToolExecutionState::Failed,
+                            ToolOutcome::Aborted => ToolExecutionState::Cancelled,
+                        }, $results[$index]);
+                        if ($onToolComplete !== null) {
+                            $onToolComplete($action->toolName, $child);
+                        }
+                        continue;
+                    }
                     $content = is_string($decision->response)
                         ? $decision->response
                         : (json_encode($decision->response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: 'null');
@@ -150,6 +168,7 @@ final class HumanInterruptCoordinator
                     $checkpoint['blocks'] = [$index => $block];
                     $checkpoint['results'] = $results;
                     $checkpoint['pending_read_file_state'] = $context->getPendingReadFileStateSnapshot();
+                    $checkpoint['pending_user_text'] = $context->turnInjections?->drainPersistent();
                     $this->sessions->recordChildWaitInterrupt($waitingInterrupt->toArray(), $checkpoint);
                     $this->sessions->recordInterruptParentLink(
                         $childInterrupt->interrupt->sessionId,
@@ -164,7 +183,7 @@ final class HumanInterruptCoordinator
 
             ksort($results);
             $results = array_values($results);
-            $this->sessions->resolveInterrupt($interruptId, $results);
+            $this->sessions->resolveInterrupt($interruptId, $results, $context->turnInjections?->persistentText());
 
             return compact('interrupt', 'checkpoint', 'results');
         } catch (HumanInterruptException $e) {

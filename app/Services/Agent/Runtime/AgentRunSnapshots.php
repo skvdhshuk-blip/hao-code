@@ -48,7 +48,10 @@ trait AgentRunSnapshots
             $this->lastTurnInputTokens,
             $this->sandboxRuntime,
             $this->runJournal,
-        );
+        ) + [
+            'revealed_tools' => $this->revealedTools()->snapshot(),
+            'goal_state' => $this->goalState(),
+        ];
     }
 
     /** @param array<string, mixed> $checkpoint */
@@ -85,7 +88,7 @@ trait AgentRunSnapshots
             $this->toolOrchestrator,
             $this->runContext,
             $this->revealedTools(),
-            $this->forceNoTools,
+            $this->maxEstimatedInputTokens,
         );
     }
 
@@ -146,13 +149,13 @@ trait AgentRunSnapshots
 
     public function getTotalInputTokens(): int
     {
-        return $this->runContext?->usageAccumulator?->getInputTokens() ?? $this->totalInputTokens;
+        return $this->runContext?->usageAccumulator?->getInputTokens() ?? $this->costTracker->localUsage()->getInputTokens();
     }
 
     /** @internal */
     public function getLocalInputTokens(): int
     {
-        return $this->totalInputTokens;
+        return $this->costTracker->localUsage()->getInputTokens();
     }
 
     public function getLastTurnInputTokens(): int
@@ -167,13 +170,13 @@ trait AgentRunSnapshots
 
     public function getTotalOutputTokens(): int
     {
-        return $this->runContext?->usageAccumulator?->getOutputTokens() ?? $this->totalOutputTokens;
+        return $this->runContext?->usageAccumulator?->getOutputTokens() ?? $this->costTracker->localUsage()->getOutputTokens();
     }
 
     /** @internal */
     public function getLocalOutputTokens(): int
     {
-        return $this->totalOutputTokens;
+        return $this->costTracker->localUsage()->getOutputTokens();
     }
 
     public function getEstimatedCost(): float
@@ -227,75 +230,13 @@ trait AgentRunSnapshots
     public function getCacheCreationTokens(): int
     {
         return $this->runContext?->usageAccumulator?->getCacheCreationTokens()
-            ?? $this->totalCacheCreationTokens;
+            ?? $this->costTracker->localUsage()->getCacheCreationTokens();
     }
 
     public function getCacheReadTokens(): int
     {
         return $this->runContext?->usageAccumulator?->getCacheReadTokens()
-            ?? $this->totalCacheReadTokens;
-    }
-
-    /**
-     * @param  array<string, mixed>  $usage
-     */
-    private function recordUsage(array $usage): void
-    {
-        $this->lastTurnInputTokens = max(0, (int) ($usage['context_input_tokens'] ?? $usage['input_tokens'] ?? 0));
-        $input = $this->lastTurnInputTokens;
-        $output = max(0, (int) ($usage['output_tokens'] ?? 0));
-        $cacheCreation = max(0, (int) ($usage['cache_creation_input_tokens'] ?? 0));
-        $cacheRead = max(0, (int) ($usage['cache_read_input_tokens'] ?? 0));
-
-        $this->totalInputTokens += $input;
-        $this->totalOutputTokens += $output;
-        $this->totalCacheCreationTokens += $cacheCreation;
-        $this->totalCacheReadTokens += $cacheRead;
-
-        $this->runContext?->usageAccumulator?->add($input, $output, $cacheCreation, $cacheRead);
-    }
-
-    /**
-     * Normalize provider telemetry before it reaches usage totals or budget
-     * accounting. Compatible gateways are external input: malformed usage
-     * must never make totals/costs decrease or invalidate a shared ledger.
-     *
-     * @param array<string, mixed> $usage
-     * @return array{input_tokens: int, context_input_tokens: int, output_tokens: int, cache_creation_input_tokens: int, cache_read_input_tokens: int}
-     */
-    private function normalizeUsage(array $usage): array
-    {
-        $input = self::nonNegativeUsageCount($usage['input_tokens'] ?? null) ?? 0;
-        $contextInput = self::nonNegativeUsageCount($usage['context_input_tokens'] ?? null) ?? $input;
-
-        return [
-            'input_tokens' => $input,
-            'context_input_tokens' => $contextInput,
-            'output_tokens' => self::nonNegativeUsageCount($usage['output_tokens'] ?? null) ?? 0,
-            'cache_creation_input_tokens' => self::nonNegativeUsageCount(
-                $usage['cache_creation_input_tokens'] ?? null,
-            ) ?? 0,
-            'cache_read_input_tokens' => self::nonNegativeUsageCount(
-                $usage['cache_read_input_tokens'] ?? null,
-            ) ?? 0,
-        ];
-    }
-
-    private static function nonNegativeUsageCount(mixed $value): ?int
-    {
-        if (is_int($value)) {
-            return $value >= 0 ? $value : null;
-        }
-        if (is_float($value)) {
-            return is_finite($value) && $value >= 0 ? (int) $value : null;
-        }
-        if (is_string($value) && is_numeric($value)) {
-            $number = (float) $value;
-
-            return is_finite($number) && $number >= 0 ? (int) $number : null;
-        }
-
-        return null;
+            ?? $this->costTracker->localUsage()->getCacheReadTokens();
     }
 
     public function getMessageHistory(): MessageHistory
@@ -329,10 +270,13 @@ trait AgentRunSnapshots
             $this->costTracker,
             $this->runContext,
         );
-        $this->totalInputTokens = $metrics['input'];
-        $this->totalOutputTokens = $metrics['output'];
-        $this->totalCacheCreationTokens = $metrics['cache_creation'];
-        $this->totalCacheReadTokens = $metrics['cache_read'];
+        $this->revealedTools()->revealMany(array_intersect(
+            $snapshot['revealed_tools'] ?? [],
+            array_keys($this->toolRegistry->getAllTools()),
+        ));
+        $local = $this->costTracker->localUsage();
+        $local->reset();
+        $local->add($metrics['input'], $metrics['output'], $metrics['cache_creation'], $metrics['cache_read']);
         $this->lastTurnInputTokens = $metrics['last_input'];
     }
 
@@ -341,10 +285,6 @@ trait AgentRunSnapshots
         $this->aborted = false;
         $this->sessionStarted = false;
         $this->runContext?->usageAccumulator?->reset();
-        $this->totalInputTokens = 0;
-        $this->totalOutputTokens = 0;
-        $this->totalCacheCreationTokens = 0;
-        $this->totalCacheReadTokens = 0;
         $this->lastTurnInputTokens = 0;
         $this->lastRunTurns = 0;
         $this->costTracker->reset();

@@ -141,13 +141,19 @@ class QueryEngine
 
             return $processor;
         } catch (\Throwable $e) {
-            $this->recordModelCall(null, $callStartedAt, $firstOutputAt, $e);
+            // An interrupted stream never returns its processor to the loop.
+            // Preserve any reported usage, including when a host callback failed.
+            $this->recordModelCall($processor, $callStartedAt, $firstOutputAt, $e);
+            if ($processor->getUsage() !== []) {
+                $this->costTracker?->recordResponse($processor->getUsage(), $processor->getModel());
+            }
             if ($this->runJournal !== null) {
                 $failedEvent = $this->runJournal->record(
                     RunEventPhase::Model,
                     'model.failed',
                     [
                         'attempt_id' => $modelAttemptId,
+                        'usage' => $this->runEventUsage($processor->getUsage()),
                         'error_class' => $e::class,
                         'error' => $e->getMessage(),
                     ],
@@ -167,7 +173,7 @@ class QueryEngine
     }
 
     private function recordModelCall(
-        ?StreamProcessor $processor,
+        StreamProcessor $processor,
         float $startedAt,
         ?float $firstOutputAt,
         ?\Throwable $error = null,
@@ -178,21 +184,21 @@ class QueryEngine
 
         $endedAt = microtime(true);
         $firstOutputAt ??= $endedAt;
-        $usage = $processor?->getUsage() ?? [];
+        $usage = UsageAccumulator::normalize($processor->getUsage());
         $call = [
-            'model' => $processor?->getModel() ?? $this->settings?->getModel(),
+            'model' => $processor->getModel() ?? $this->settings?->getModel(),
             'agent_id' => $this->agentId,
-            'input_tokens' => max(0, (int) ($usage['input_tokens'] ?? 0)),
-            'output_tokens' => max(0, (int) ($usage['output_tokens'] ?? 0)),
-            'cache_read_tokens' => max(0, (int) ($usage['cache_read_input_tokens'] ?? 0)),
-            'cache_creation_tokens' => max(0, (int) ($usage['cache_creation_input_tokens'] ?? 0)),
-            'context_input_tokens' => max(0, (int) ($usage['context_input_tokens'] ?? $usage['input_tokens'] ?? 0)),
+            'input_tokens' => $usage['input_tokens'],
+            'output_tokens' => $usage['output_tokens'],
+            'cache_read_tokens' => $usage['cache_read_input_tokens'],
+            'cache_creation_tokens' => $usage['cache_creation_input_tokens'],
+            'context_input_tokens' => $usage['context_input_tokens'],
             'context_window' => $this->settings?->getContextWindow(),
             'wait_ms' => max(0, (int) round(($firstOutputAt - $startedAt) * 1000)),
             'output_ms' => max(0, (int) round(($endedAt - $firstOutputAt) * 1000)),
             'total_ms' => max(0, (int) round(($endedAt - $startedAt) * 1000)),
-            'tool_calls' => $processor === null ? 0 : count($processor->getIndexedToolCalls()),
-            'stop_reason' => $processor?->getStopReason(),
+            'tool_calls' => count($processor->getIndexedToolCalls()),
+            'stop_reason' => $processor->getStopReason(),
         ];
         if ($error !== null) {
             $call['error'] = $error->getMessage();
@@ -203,11 +209,12 @@ class QueryEngine
     /** @return array{input_tokens: int, output_tokens: int, cache_creation_tokens: int, cache_read_tokens: int} */
     private function runEventUsage(array $usage): array
     {
+        $usage = UsageAccumulator::normalize($usage);
         return [
-            'input_tokens' => max(0, (int) ($usage['context_input_tokens'] ?? $usage['input_tokens'] ?? 0)),
-            'output_tokens' => max(0, (int) ($usage['output_tokens'] ?? 0)),
-            'cache_creation_tokens' => max(0, (int) ($usage['cache_creation_input_tokens'] ?? 0)),
-            'cache_read_tokens' => max(0, (int) ($usage['cache_read_input_tokens'] ?? 0)),
+            'input_tokens' => $usage['context_input_tokens'],
+            'output_tokens' => $usage['output_tokens'],
+            'cache_creation_tokens' => $usage['cache_creation_input_tokens'],
+            'cache_read_tokens' => $usage['cache_read_input_tokens'],
         ];
     }
 

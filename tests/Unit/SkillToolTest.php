@@ -83,6 +83,24 @@ class SkillToolTest extends TestCase
         $this->assertStringContainsString('Review the current changes.', (string) $queue->drainPersistent());
     }
 
+    public function test_an_incompatible_inline_model_errors_before_any_prompt_is_enqueued(): void
+    {
+        $skill = $this->makeSkill('review', 'Never inject this.', ['model' => 'haiku']);
+        $queue = new TurnInjectionQueue;
+        $run = \HaoCode\Sdk\AgentRunContextFactory::make(new \HaoCode\Sdk\HaoCodeConfig(
+            providerType: 'openai', model: 'gpt-4o-mini', cwd: sys_get_temp_dir(),
+        ));
+        $context = new ToolUseContext(
+            workingDirectory: sys_get_temp_dir(), sessionId: 'test',
+            runContext: $run, turnInjections: $queue,
+        );
+        $tool = new SkillTool($this->makeLoader(['review' => $skill]));
+        $result = $tool->call(['skill' => 'review'], $context);
+        $this->assertTrue($result->isError);
+        $this->assertStringContainsString('haiku', $result->output);
+        $this->assertNull($queue->drainPersistent());
+    }
+
     public function test_arguments_substitution_in_prompt(): void
     {
         $skill = $this->makeSkill('deploy', 'Deploy to $ARGUMENTS environment');
@@ -211,7 +229,7 @@ class SkillToolTest extends TestCase
         $tool = new SkillTool;
         $result = $tool->call(['skill' => 'no-such-skill'], $this->context);
 
-        $this->assertFalse($result->isError);
+        $this->assertTrue($result->isError);
         $this->assertStringContainsString('Unknown skill', $result->output);
         $this->assertStringContainsString('/commit', $result->output);
     }

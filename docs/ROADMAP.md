@@ -1,7 +1,7 @@
 # Hao Code 产品路线图
 
 - 状态：执行中（P0/P1/P2 代码契约与独立进程恢复验收完成；外部 Provider 实测、Durable Worker 产品化、数据治理、Eval、Handoff 未验收）
-- 更新日期：2026-08-16
+- 更新日期：2026-12-14
 - 规划周期：从路线图启动起计算 12 个月
 
 本文说明 Hao Code 未来一年的产品方向、架构边界和验收门槛。它不承诺具体版本号或发布日期。每个阶段只有通过验收，才能进入下一阶段。
@@ -286,15 +286,18 @@ Tool/Backend 专属 timeout 没有并入 `RunLimits`：它们使用不同计时�
 
 ### P4：形成质量飞轮与生产适配
 
-状态：部分完成（仅 Trace 身份关联完成；Replay 数据集与 Eval 闭环未开始）。
+状态：部分完成。Trace 身份已关联，运行时的离线评测可重复执行。真实运行数据集与发布门禁仍待验收。
 
 #### P4A：Trace、Replay 与 Eval
 
-- 现有 Phoenix/OTel 的 Agent、Model、Tool Span 已通过 `run_id`、`invocation_id` 和对应 `event_id` 关联；下一步只建立可重复的 Replay/Eval 数据与门禁，不再引入平行 Trace 身份。
+- 现有 Phoenix/OTel 的 Agent、Model、Tool Span 已通过 `run_id`、`invocation_id` 和对应 `event_id` 关联。
+- `php scripts/eval-agent.php --json` 用固定模型回复和本地进程检查运行时，输出每项结果与通过率。缺失、跳过、重复或失败的项目都会使命令失败。范围见 [SDK 测试说明](SDK.md#testing)。
 - 从真实失败中沉淀不少于 20 个脱敏回归数据集；P0 已有的 33 个 Provider 故障 Fixture 继续用于协议回归，不能替代真实运行数据集。
 - Eval 必须在发布前捕获至少一次可复现的真实退化，才算形成质量闭环。
 
 #### P4B：Durable Worker 与框架适配
+
+[SQLite 消费进程示例](../examples/sdk-suite/README.md#single-machine-queue)覆盖单机互斥领取和中断后标记 `unknown`。分布式租约、跨主机切换和框架适配仍按下列门槛验收。
 
 - 在 P2.5 多进程证据通过后，再建立 Durable Worker Chaos Prototype。
 - 以薄适配器验证 Laravel Queue 和 Symfony Messenger 的领取、确认、重试和失败语义，核心不依赖应用框架。

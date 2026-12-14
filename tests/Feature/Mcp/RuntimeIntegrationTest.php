@@ -296,7 +296,6 @@ final class RuntimeIntegrationTest extends TestCase
                 apiKey: 'test-key',
                 cwd: $projectDir,
                 allowedTools: ['*'],
-                disallowedTools: ['ListMcpResourcesTool', 'ReadMcpResourceTool'],
             ),
             SdkRuntime::app(AgentLoopFactory::class),
         );
@@ -308,6 +307,8 @@ final class RuntimeIntegrationTest extends TestCase
             $managerProperty = new \ReflectionProperty($run, 'mcpConnectionManager');
             $manager = $managerProperty->getValue($run);
 
+            $this->assertTrue($registry->has('ListMcpResourcesTool'));
+            $this->assertTrue($registry->has('ReadMcpResourceTool'));
             $this->assertFalse($registry->has('mcp__schema_probe__echo_value'));
             $this->assertTrue($registry->has('mcp__schema_probe__healthy_value'));
             $this->assertSame([[

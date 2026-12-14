@@ -5,6 +5,7 @@ namespace HaoCode\Tools\Team;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\BackgroundAgentManager;
 use HaoCode\Services\Agent\BackgroundAgentBusyException;
+use HaoCode\Services\Agent\BackgroundAgentWorker;
 use HaoCode\Services\Agent\TeamManager;
 use HaoCode\Services\Task\TaskManager;
 use HaoCode\Tools\Agent\AgentDefinition;
@@ -206,6 +207,7 @@ DESC;
                         subject: "[{$name}] {$member['role']}",
                         activeForm: 'Running as team member',
                         description: $fullPrompt,
+                        ownerSessionId: $context->sessionId,
                     );
                 } catch (\Throwable $e) {
                     $this->backgroundAgentManager->delete($agentId);
@@ -267,7 +269,7 @@ DESC;
             } else {
                 $failed[] = ['role' => $member['role'], 'agent_id' => $agentId, 'error' => $result['error']];
                 $this->backgroundAgentManager->markError($agentId, $result['error']);
-                $this->taskManager->update($agentId, 'completed', 'Failed to spawn: ' . $result['error']);
+                $this->taskManager->update($agentId, 'failed', 'Failed to spawn: ' . $result['error']);
             }
         }
 
@@ -375,7 +377,7 @@ PREAMBLE;
                 // Durable child interrupt is surfaced by TeamAwait/TeamCollect.
             } catch (\Throwable $e) {
                 $this->backgroundAgentManager->markError($agentId, $e->getMessage());
-                $this->taskManager->update($agentId, 'completed', 'Agent error: ' . $e->getMessage());
+                $this->taskManager->update($agentId, 'failed', 'Agent error: ' . $e->getMessage());
             }
             exit(0);
         }
@@ -419,50 +421,8 @@ PREAMBLE;
             ),
         );
 
-        $this->backgroundAgentManager->markRunning($agentId);
-        $this->taskManager->transition(
-            $agentId,
-            ['pending'],
-            'in_progress',
-            'Processing initial task.',
+        (new BackgroundAgentWorker($this->backgroundAgentManager, $this->taskManager))->run(
+            $subLoop, $agentId, $prompt, $this->backgroundIdleTimeoutSeconds, $this->backgroundPollIntervalMs,
         );
-
-        $lastResponse = $this->runTurn($subLoop, $agentId, $prompt);
-        $idleSince = time();
-        $idleTimeout = max(30, $this->backgroundIdleTimeoutSeconds);
-        $pollMicros = max(100_000, $this->backgroundPollIntervalMs * 1000);
-
-        while (true) {
-            if ($this->backgroundAgentManager->isStopRequested($agentId)) {
-                $this->backgroundAgentManager->markCompleted($agentId, $lastResponse);
-                $this->taskManager->update($agentId, 'completed', 'Stopped.');
-
-                return;
-            }
-
-            $message = $this->backgroundAgentManager->popNextMessage($agentId);
-            if ($message !== null) {
-                $idleSince = time();
-                $header = 'Follow-up from ' . ($message['from'] ?? 'controller');
-                if (!empty($message['summary'])) {
-                    $header .= " ({$message['summary']})";
-                }
-                $response = $this->runTurn($subLoop, $agentId, $header . ":\n" . trim((string) ($message['message'] ?? '')));
-                if ($response !== null) {
-                    $lastResponse = $response;
-                }
-
-                continue;
-            }
-
-            if ((time() - $idleSince) >= $idleTimeout) {
-                $this->backgroundAgentManager->markCompleted($agentId, $lastResponse);
-                $this->taskManager->update($agentId, 'completed', 'Idle timeout reached.');
-
-                return;
-            }
-
-            usleep($pollMicros);
-        }
     }
 }

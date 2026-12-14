@@ -8,6 +8,7 @@ use HaoCode\Services\Agent\GenericContextPreset;
 use HaoCode\Services\Agent\PromptFragment;
 use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Tools\Skill\SkillLoader;
+use HaoCode\Tools\Skill\SkillTool;
 use HaoCode\Tools\ToolRegistry;
 use Tests\TestCase;
 
@@ -33,9 +34,11 @@ final class GenericContextPresetTest extends TestCase
             '- lookup-orders: Query order status.',
         );
 
+        $registry = new ToolRegistry();
+        $registry->register(new SkillTool($skills));
         $builder = new ContextBuilder(
             settings: $settings,
-            toolRegistry: new ToolRegistry(),
+            toolRegistry: $registry,
             memoryStore: $memory,
             skillLoader: $skills,
             contextPreset: new GenericContextPreset(),

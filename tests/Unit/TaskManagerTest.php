@@ -198,7 +198,7 @@ class TaskManagerTest extends TestCase
 
     // ─── stop ─────────────────────────────────────────────────────────────
 
-    public function test_stop_marks_task_as_completed_with_message(): void
+    public function test_stop_marks_task_as_stopped_with_message(): void
     {
         $manager = $this->makeManager();
         $task = $manager->create('Long task', 'Running');
@@ -206,7 +206,7 @@ class TaskManagerTest extends TestCase
         $stopped = $manager->stop($task->id);
 
         $this->assertNotNull($stopped);
-        $this->assertSame('completed', $stopped->status);
+        $this->assertSame('stopped', $stopped->status);
         $this->assertSame('Stopped by user', $stopped->result);
     }
 

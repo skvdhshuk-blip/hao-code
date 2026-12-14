@@ -16,7 +16,14 @@ class Task
         public readonly ?string $result = null,
         public readonly int $createdAt = 0,
         public readonly int $updatedAt = 0,
+        public readonly ?string $ownerSessionId = null,
     ) {}
+
+    /** Older task files have no owner. Direct host calls may inspect all records. */
+    public function visibleTo(?string $sessionId): bool
+    {
+        return $sessionId === null || $this->ownerSessionId === null || $this->ownerSessionId === $sessionId;
+    }
 
     public function with(
         ?string $status = null,
@@ -32,6 +39,7 @@ class Task
             result: $result ?? $this->result,
             createdAt: $this->createdAt,
             updatedAt: $updatedAt ?? $this->updatedAt,
+            ownerSessionId: $this->ownerSessionId,
         );
     }
 
@@ -46,6 +54,7 @@ class Task
             'result' => $this->result,
             'createdAt' => $this->createdAt,
             'updatedAt' => $this->updatedAt,
+            'ownerSessionId' => $this->ownerSessionId,
         ];
     }
 
@@ -60,6 +69,7 @@ class Task
             result: $data['result'] ?? null,
             createdAt: $data['createdAt'] ?? 0,
             updatedAt: $data['updatedAt'] ?? 0,
+            ownerSessionId: $data['ownerSessionId'] ?? null,
         );
     }
 }

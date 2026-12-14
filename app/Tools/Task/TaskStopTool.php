@@ -2,6 +2,7 @@
 
 namespace HaoCode\Tools\Task;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Services\Agent\BackgroundAgentManager;
 use HaoCode\Services\Session\SessionManager;
 use HaoCode\Services\Task\TaskManager;
@@ -39,6 +40,9 @@ class TaskStopTool extends BaseTool
     public function call(array $input, ToolUseContext $context): ToolResult
     {
         try {
+            if ($this->taskManager->get($input['id'], $context->sessionId) === null) {
+                return ToolResult::error("Task not found: {$input['id']}");
+            }
             $agent = $this->backgroundAgentManager->refreshStatus($input['id']);
         } catch (\InvalidArgumentException $e) {
             return ToolResult::error($e->getMessage());
@@ -64,14 +68,14 @@ class TaskStopTool extends BaseTool
             }
 
             $message = 'Stopped by user while waiting for human input.';
-            $this->backgroundAgentManager->markCompleted($input['id'], $message);
+            $this->backgroundAgentManager->finish($input['id'], RunTerminationReason::Cancelled, $message);
             $this->backgroundAgentManager->finalizeStoredWorktree($input['id']);
-            $this->taskManager->update($input['id'], 'completed', $message);
+            $this->taskManager->update($input['id'], 'stopped', $message);
 
             return ToolResult::success("Background agent {$input['id']} stopped and its pending interrupt was cancelled.");
         }
 
-        if ($agent !== null && !in_array($agent['status'] ?? '', ['completed', 'error', 'dead'], true)) {
+        if ($agent !== null && !in_array($agent['status'] ?? '', BackgroundAgentManager::TERMINAL, true)) {
             $this->backgroundAgentManager->requestStop($input['id']);
             $this->taskManager->transition(
                 $input['id'],
@@ -83,10 +87,14 @@ class TaskStopTool extends BaseTool
             return ToolResult::success("Stop requested for background agent {$input['id']}.");
         }
 
-        $task = $this->taskManager->stop($input['id']);
+        $task = $this->taskManager->stop($input['id'], $context->sessionId);
 
         if (!$task) {
             return ToolResult::error("Task not found: {$input['id']}");
+        }
+
+        if ($task->status !== 'stopped') {
+            return ToolResult::error("Task {$task->id} is already {$task->status}.");
         }
 
         return ToolResult::success("Task {$task->id} stopped.");

@@ -87,7 +87,7 @@ DESC;
             return ToolResult::error("Background agent not found: {$to}");
         }
 
-        if (in_array($agent['status'] ?? '', ['completed', 'error', 'dead'], true)) {
+        if (in_array($agent['status'] ?? '', BackgroundAgentManager::TERMINAL, true)) {
             return ToolResult::error("Background agent {$to} is no longer running.");
         }
         if (($agent['status'] ?? null) === 'waiting_for_input') {
@@ -117,10 +117,11 @@ DESC;
 
         return ToolResult::success(
             "Queued message for {$to}.{$summaryText}\n".
-            "Pending messages: {$message['pending_messages']}",
+            "Round: {$message['round']}\nPending messages: {$message['pending_messages']}",
             [
                 'agentId' => $to,
                 'pendingMessages' => $message['pending_messages'],
+                'round' => $message['round'],
             ],
         );
     }
@@ -141,6 +142,7 @@ DESC;
         }
 
         $sent = 0;
+        $rounds = [];
         $skipped = 0;
 
         foreach ($team['members'] ?? [] as $member) {
@@ -149,7 +151,7 @@ DESC;
 
             if ($agent === null || in_array(
                 $agent['status'] ?? '',
-                ['completed', 'error', 'dead', 'waiting_for_input'],
+                [...BackgroundAgentManager::TERMINAL, 'waiting_for_input'],
                 true,
             )) {
                 $skipped++;
@@ -172,6 +174,7 @@ DESC;
 
             if ($result !== null) {
                 $sent++;
+                $rounds[$agentId] = $result['round'];
             } else {
                 $skipped++;
             }
@@ -181,7 +184,7 @@ DESC;
 
         return ToolResult::success(
             "Broadcast to team '{$teamName}': {$sent}/{$total} delivered, {$skipped} skipped.",
-            ['teamName' => $teamName, 'sent' => $sent, 'skipped' => $skipped],
+            ['teamName' => $teamName, 'sent' => $sent, 'skipped' => $skipped, 'rounds' => $rounds],
         );
     }
 

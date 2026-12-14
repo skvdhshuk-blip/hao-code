@@ -1,6 +1,6 @@
 # SDK Demo Suite
 
-12 standalone demos covering the main HaoCode SDK capabilities.
+14 standalone demos covering the main HaoCode SDK capabilities.
 
 ## Prerequisites
 
@@ -15,7 +15,8 @@ composer install          # from repo root
 | 01–08, 10, 15 | `ANTHROPIC_API_KEY` | — |
 | 07 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_2` (second key for pool) |
 | 09 | — (npx + @modelcontextprotocol/server-filesystem) | — |
-| 13 | — | — |
+| 13, 16 | — | — |
+| 17 | `HAOCODE_QUEUE_DB` and `pdo_sqlite` | `ANTHROPIC_API_KEY` for the consumer |
 | 15 | `ANTHROPIC_API_KEY` | `OPENAI_API_KEY` |
 
 All demos print `[skip]` to stderr and exit 0 when required env is absent.
@@ -36,11 +37,16 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 | 10 | `10-human-interrupt.php` | Durable tool approval and resume | ANTHROPIC |
 | 13 | `13-execpolicy.php` | YAML policy + `PolicyMatcher` deny example | — |
 | 15 | `15-provider-matrix.php` | Cross-provider alignment (anthropic/openai/openai_chat) | ANTHROPIC |
+| 16 | `16-goal-verification.php` | Offline invoice check with a PHP verifier and a single revision | — |
+| 17 | `17-queue-worker.php` | Host-owned SQLite queue with a single local consumer | Worker only |
 
 ## Running
 
 ```bash
-# Single demo
+# Offline demo with development dependencies
+php examples/sdk-suite/16-goal-verification.php
+
+# Single live demo
 php examples/sdk-suite/01-one-shot.php
 
 # All demos
@@ -55,3 +61,24 @@ ANTHROPIC_API_KEY=sk-ant-... php examples/sdk-suite/01-one-shot.php
 # With multiple providers (demo 15)
 ANTHROPIC_API_KEY=sk-ant-... OPENAI_API_KEY=sk-... php examples/sdk-suite/15-provider-matrix.php
 ```
+
+## Single-machine queue
+
+Demo 17 accepts prompts on standard input and runs them with tools disabled.
+The consumer makes live requests. Use a private local directory. The database
+stores prompts and answers in plain text. Keep credentials in the environment.
+
+```bash
+export HAOCODE_QUEUE_DB="$(mktemp -d)/agent.sqlite"
+job=$(printf '%s\n' 'Explain a MySQL UNIQUE constraint.' | php examples/sdk-suite/17-queue-worker.php enqueue)
+php examples/sdk-suite/17-queue-worker.php once
+php examples/sdk-suite/17-queue-worker.php status "$job"
+```
+
+Use `work` in place of `once` to keep consuming jobs. A second consumer exits
+with code 75 while the first holds the lock. Producers can enqueue during a
+model call. A restart marks unfinished `running` jobs `unknown`. Check the
+external result before resubmitting. A normal model return is `completed`,
+other termination reasons are `failed`, and a thrown exception is `unknown`.
+This example assumes one machine and one queue file. The host supervises
+the process and decides how to handle an uncertain outcome.

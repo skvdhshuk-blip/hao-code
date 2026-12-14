@@ -52,6 +52,36 @@ trait SdkE2ETestTestMaxBudgetUsdWiresToCostTrackerConcern
         $run->close();
     }
 
+    public function test_compaction_is_billed_before_the_next_model_request(): void
+    {
+        $model = 'claude-sonnet-4-6';
+        $this->bootWithMock([
+            MockAnthropicSse::textResponse('A', model: $model),
+            MockAnthropicSse::textResponse('B', model: $model),
+            MockAnthropicSse::textResponse('C', model: $model),
+            MockAnthropicSse::textResponse('<summary>Prior information retained.</summary>', model: $model),
+            function (): MockResponse {
+                $this->fail('The summary already exhausted the budget.');
+            },
+        ], model: $model);
+        config(['haocode.context_window' => 12000]);
+        $conversation = HaoCode::conversation(new HaoCodeConfig(cwd: $this->projectDir, maxBudgetUsd: 0.0006));
+
+        try {
+            $conversation->send(str_repeat('x', 12200));
+            $conversation->send(str_repeat('y', 1600));
+            $conversation->send(str_repeat('z', 500));
+            $result = $conversation->send(str_repeat('q', 3000));
+            $this->assertSame('budget_exhausted', $result->terminationReason->value);
+            $this->assertSame(128, $result->inputTokens());
+            $this->assertSame(49, $result->outputTokens());
+            $this->assertEqualsWithDelta(0.001119, $result->cost, 0.0000001);
+            $this->assertCount(1, $result->calls);
+        } finally {
+            $conversation->close();
+        }
+    }
+
     public function test_zero_budget_stops_before_sending_a_request(): void
     {
         $this->bootWithMock([

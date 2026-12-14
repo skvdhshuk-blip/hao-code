@@ -61,6 +61,11 @@ final class SmartInterruptSettlement
         string $userPrompt,
         ?\Closure $autoDecisionHandler,
     ): ?array {
+        // The plan policy is an explicit human gate even in smart/auto mode.
+        if ($this->runContext?->planExitMode === 'approval'
+            && in_array('ExitPlanMode', array_column($interrupt->actions, 'toolName'), true)) {
+            return null;
+        }
         $decider = $this->decider($workingDirectory);
         if ($decider === null) {
             return null; // ask mode: zero behaviour change.

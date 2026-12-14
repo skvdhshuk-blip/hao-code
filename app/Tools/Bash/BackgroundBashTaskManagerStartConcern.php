@@ -141,7 +141,7 @@ trait BackgroundBashTaskManagerStartConcern
         ]);
     }
 
-    public static function checkTask(string $taskId, ?string $owner = null): ?ToolResult
+    public static function checkTask(string $taskId, ?string $owner = null, bool $consume = true): ?ToolResult
     {
         self::pruneBackgroundTasks();
 
@@ -258,18 +258,10 @@ trait BackgroundBashTaskManagerStartConcern
                     $output = $raw;
                 }
             }
-            @unlink($task['outFile']);
         }
-        if ($statusPath !== '' && file_exists($statusPath)) {
-            @unlink($statusPath);
+        if ($consume) {
+            self::acknowledgeCompletion($taskId, true);
         }
-        if (is_string($task['payloadFile'] ?? null) && file_exists($task['payloadFile'])) {
-            @unlink($task['payloadFile']);
-        }
-        if (isset($task['process']) && is_resource($task['process'])) {
-            @proc_close($task['process']);
-        }
-        unset(self::$backgroundTasks[$taskId]);
 
         $code = $timedOut ? 124 : ($exitCode ?? -1);
         $meta = [
@@ -296,6 +288,28 @@ trait BackgroundBashTaskManagerStartConcern
             "Task {$taskId} failed with exit code {$code}:\n{$output}",
             $meta,
         );
+    }
+
+    public static function acknowledgeCompletion(string $taskId, bool $inline): void
+    {
+        $task = self::$backgroundTasks[$taskId] ?? null;
+        if ($task === null) {
+            return;
+        }
+        if (! $inline) {
+            self::$backgroundTasks[$taskId]['notified'] = true;
+
+            return;
+        }
+        foreach (['outFile', 'statusFile', 'payloadFile'] as $field) {
+            if (is_string($task[$field] ?? null) && is_file($task[$field])) {
+                @unlink($task[$field]);
+            }
+        }
+        if (is_resource($task['process'] ?? null)) {
+            @proc_close($task['process']);
+        }
+        unset(self::$backgroundTasks[$taskId]);
     }
 
     /**
@@ -339,14 +353,12 @@ trait BackgroundBashTaskManagerStartConcern
     /**
      * Collect background commands that have finished but were never reported.
      *
-     * Small outputs are harvested inline, which removes the task: the result is
-     * delivered exactly once, either pushed from here or fetched via BashOutput,
-     * never both. A large output is only flagged, so the notice can stay short and
-     * the model can pull the full text when it actually needs it.
+     * Automatic notification peeks first and acknowledges after a model response.
+     * Explicit polling still consumes small outputs and only flags large ones.
      *
      * @return list<array{taskId: string, command: string, result: ?ToolResult, outputBytes: int}>
      */
-    public static function harvestCompleted(?string $owner, int $inlineLimitBytes = 8000): array
+    public static function harvestCompleted(?string $owner, int $inlineLimitBytes = 8000, bool $consume = true): array
     {
         self::pruneBackgroundTasks();
 
@@ -372,7 +384,9 @@ trait BackgroundBashTaskManagerStartConcern
             $outputBytes = $outFile !== '' && is_file($outFile) ? (int) filesize($outFile) : 0;
 
             if ($outputBytes > $inlineLimitBytes) {
-                self::$backgroundTasks[$taskId]['notified'] = true;
+                if ($consume) {
+                    self::acknowledgeCompletion($taskId, false);
+                }
                 $harvested[] = [
                     'taskId' => $taskId,
                     'command' => $command,
@@ -383,7 +397,7 @@ trait BackgroundBashTaskManagerStartConcern
                 continue;
             }
 
-            $result = self::checkTask($taskId, $owner);
+            $result = self::checkTask($taskId, $owner, $consume);
             if ($result === null) {
                 continue;
             }

@@ -569,6 +569,10 @@ Requests keep only the most recent 20 image blocks (`HAOCODE_MAX_CONTEXT_IMAGES`
 marker in the request projection, while the stored history is untouched. Set
 the value to `-1` to keep every image, or `0` to replace all of them.
 
+The local input estimate counts roughly four ASCII characters or one non-ASCII
+character per token. Each retained image reserves 2,048 tokens, including
+images in tool results. Billing uses provider-reported usage.
+
 ### Agent Behavior
 
 | Parameter | Type | Default | Description |
@@ -586,10 +590,17 @@ the value to `-1` to keep every image, or `0` to replace all of them.
 | `hitlMode` | `?string` | `null` | HITL approval mode: `'ask'`, `'smart'`, or `'auto'`; `null` resolves from config/env (default `'smart'`). See [Smart HITL modes](#smart-hitl-modes) |
 | `hitlReviewModel` | `?string` | `null` | Model used to review gray-area actions in `'smart'` mode; `null` reuses the current run's model |
 | `hitlAllowlistPath` | `?string` | `null` | JSON file with user-saved "always allow" Bash rules (exact/prefix, v1+v2); `null` disables the feature. See [Smart HITL modes](#smart-hitl-modes) |
-| `goal` | `?string` | `null` | What the run must achieve, in a sentence or two. When set, the model is asked once to check its final answer against it before the run ends. Blank values normalize to `null` |
-| `goalVerificationRounds` | `int` | `1` | How many goal checks a run may spend (0-5). `0` disables the check while keeping `goal` available to the reminder |
+| `goal` | `?string` | `null` | What the root run must achieve. A blank goal becomes `null` |
+| `goalVerificationRounds` | `int` | `1` | Maximum extra review or correction rounds (0–5). At zero a host verifier still checks the candidate |
+| `goalVerifier` | `?\Closure` | `null` | A PHP callback that checks a candidate answer against the goal. Requires `goal` |
 | `goalReminder` | `?array` | `null` | Periodically restate the task during long runs. `null` disables it; `[]` enables the defaults. Keys: `recapEvery` (default 5), `fullEvery` (default 10); `0` disables that half and at least one must be positive |
 | `planExitPolicy` | `string` | `'approval'` | How `ExitPlanMode` leaves plan mode: `'approval'` requires a human decision, `'auto'` switches the permission mode without asking. See [Plan Mode](#plan-mode) |
+
+The table shows defaults with no environment overrides. At construction,
+`Agent` and `HaoCodeConfig` resolve omitted or `null` values for `permissionMode`,
+`thinkingEnabled` and `thinkingBudget` from `HAOCODE_PERMISSION_MODE`,
+`HAOCODE_THINKING` and `HAOCODE_THINKING_BUDGET`. Explicit values win, including
+`'default'` and `false`. Read those three properties to inspect the resolved values.
 
 Security modes are validated exactly. Unknown values (including accidental
 whitespace such as `'plan '`) throw instead of falling back to the broader
@@ -607,14 +618,47 @@ full restatement winning when both fall on the same turn. The recap uses `goal`
 when set, otherwise the opening of the original prompt. Reminders are not
 persisted, so a resumed session does not replay them.
 
-`goal` also enables a verification round. When the model stops calling tools, it is
-shown the goal alongside its own final answer and asked whether the goal is really
-met; if not it keeps working. The round is bounded by `goalVerificationRounds`, not
-by `maxTurns`, so a run already at the turn limit still gets its check. This costs
-one extra model request per run, which is why it needs an explicit `goal`.
+With `goal` alone the model reviews its own answer, once by default. Check
+`$result->usage['goal_status']` for `self_reviewed` or, with zero rounds,
+`unverified`. A PHP application can instead verify the outcome independently.
 
-Both apply to the run the caller asked for. Nested agents have their own task and
-do not inherit either setting.
+```php
+$expectedCents = array_sum([500, 750]); // e.g. amounts from the application's database
+$config = new HaoCodeConfig(
+    goal: 'Match the invoice total in cents.',
+    goalVerifier: static fn (string $goal, string $answer): bool|string =>
+        trim($answer) === (string) $expectedCents ? true : 'Check both invoice lines again.',
+    goalVerificationRounds: 1,
+    ephemeral: false,
+);
+$result = HaoCode::query('Add 500 and 750. Reply with digits only.', $config);
+$state = HaoCode::getGoalState($result->sessionId);
+```
+
+The callback receives the goal and the candidate text. Return `true` to mark
+it `verified` without another model request. Return `false` or a short string to
+request a revision. The feedback goes to the model, so keep it free of secrets.
+Use read-only checks, since the callback can run again on the next candidate.
+After the allowed revisions, an unsuccessful check yields `goal_unmet` and
+`goal_status` of `unmet`. The last candidate remains available for inspection.
+`usage['goal_checks']` counts checks during this invocation.
+
+Reviews cover text, submitted JSON, and final answers at the tool-turn limit.
+Once answering a structured request or finalizing at the limit, the review can
+only revise the answer. Cancellation and budget exhaustion stop further calls.
+Nested agents do not inherit the root goal or its reminders. An agent used
+via `asTool()` can specify its own goal and verifier. Its `tool_result` carries
+`goal_unmet` if that independent check fails.
+
+With `ephemeral: false` the session records the latest goal, status, checks and
+rounds used. `HaoCode::getGoalState($sessionId)` returns that record or `null`.
+A paused goal records `pending_approval`. Pass the original configuration again
+to `resumeInterrupt()`. The SDK restores the goal and remaining rounds, and
+requires the host to supply the verifier again before accepting a decision.
+PHP closures are never stored in the checkpoint. A new `send()` starts a fresh
+verification allowance.
+
+Run `php examples/sdk-suite/16-goal-verification.php` for an offline example.
 
 ### Prompts
 
@@ -753,7 +797,12 @@ entry has three retrieval levels:
 | `l1` | Structured overview for additional context |
 | `l2` | Original stored value |
 
-Use the public store API to seed memory before a run:
+The default store generates summaries locally even when a provider key is
+present. Prompt limits count characters, including Chinese characters. An
+oversized entry is skipped so that later entries can still fit. Applications
+that need a remote summarizer can supply their own memory store.
+
+Use the public store API to seed memory before a run.
 
 ```php
 use HaoCode\Sdk\HaoCode;
@@ -1187,11 +1236,14 @@ Each entry in `calls` is one model call: `model`, `agent_id`, `input_tokens`,
 `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`,
 `context_input_tokens`, `context_window`, `wait_ms` (request to first output),
 `output_ms` (first output to end), `total_ms`, `tool_calls`, and
-`stop_reason`. Nested `AgentAsTool` / `Agent` calls appear in the same list
-with their own `agent_id`.
+`stop_reason`. `calls` covers the current operation. It includes synchronous
+nested calls, model-generated history summaries and structured correction
+requests. A resume reports the calls made during that continuation. The
+token and cost totals below also include the work before the interruption.
+For a cache-aware comparison with total input, sum `context_input_tokens`.
 
 `terminationReason` is one of `normal`, `cancelled`, `budget_exhausted`,
-`turn_limit`, `repeated_tool_failure`, `plan_ready`, or `structured_result` from
+`turn_limit`, `repeated_tool_failure`, `goal_unmet`, `plan_ready`, or `structured_result` from
 `HaoCode\Contracts\RunTerminationReason`. Branch on the enum rather than the
 response text. For v1 compatibility, cancellation and budget-limit text such
 as `(aborted)` remains unchanged even though the reason is now unambiguous.
@@ -1261,11 +1313,13 @@ $result = HaoCode::query('Look up the current Symfony Process API with Context7'
 MCP connections belong to the isolated SDK run and are closed with it. No MCP
 server is started or contacted when `allowedTools` does not enable an MCP tool.
 
-When a run registers `ToolSearch` and eight or more MCP tools, their
-definitions are deferred: the first request advertises `ToolSearch` instead of
-the whole MCP catalog, and tools a search matches become callable from the next
-request on. With fewer MCP tools, every enabled definition is advertised as
-usual.
+Include `ToolSearch` and the allowed MCP tool names in `allowedTools`, or use
+`['*']` on a trusted host. The built-in search tool defers external definitions
+when at least eight are enabled or their combined schemas exceed 10% of the
+safe input budget. Search matches appear in the following model request.
+If search is disabled, all enabled definitions are sent directly. Resource
+tools are registered once against the current run's MCP connections.
+
 With a sandbox active, the wildcard `allowedTools: ['*']` does not implicitly
 enable host-side MCP servers; list each required `mcp__...` tool explicitly.
 For stdio servers, Hao Code passes only basic launch variables (`PATH`, `HOME`,
@@ -1349,6 +1403,17 @@ environment variables; settings contain only the variable names:
 OAuth tokens refreshed during a run are kept in memory. Interactive browser
 authorization and dynamic client registration remain the responsibility of the
 host application.
+
+---
+
+## Code navigation
+
+The `Lsp` tool selects a language server for the current project root and
+language. Positions supplied to the tool start at 1. An empty lookup is a
+successful result. Startup, transport and server errors return tool errors.
+The required language server must be installed on the host.
+
+---
 
 ## Custom Tools (SdkTool)
 
@@ -1549,6 +1614,11 @@ in the tool result so relative references are read from the correct package.
 
 #### Skill tool scope and model overrides
 
+Only runs with `Skill` enabled advertise skill descriptions. Inline skill text
+survives a human approval, including approval of another call in the same
+batch. The next request receives the body once with the resolved model and
+tool scope. Unknown skills and unsupported model aliases return tool errors.
+
 `allowedTools` is enforced for the rest of the current user turn (inline) or for
 the entire forked child run (`context: 'fork'`). Entries may be:
 
@@ -1592,7 +1662,8 @@ through tool permissions, hooks, and skill capability scope.
 | `turn` | `$msg->turnNumber` | A new agent turn started |
 | `text` | `$msg->text` | Streaming text delta |
 | `tool_start` | `$msg->toolName`, `$msg->toolInput` | Tool execution began |
-| `tool_result` | `$msg->toolName`, `$msg->toolOutput`, `$msg->toolIsError`, `$msg->durationMs` | Tool completed; `durationMs` is the tool call's wall time |
+| `tool_result` | `$msg->toolName`, `$msg->toolOutput`, `$msg->toolIsError`, `$msg->durationMs`, `$msg->terminationReason` | A child agent reports why it stopped. Incomplete, cancelled or failed work sets `toolIsError` |
+| `budget_warning` | `$msg->cost`, `$msg->text` | Spending reached the warning threshold. The stream continues |
 | `result` | `$msg->text`, `$msg->usage`, `$msg->cost`, `$msg->sessionId`, `$msg->terminationReason` | Final result with a typed `RunTerminationReason` |
 | `error` | `$msg->error` | An error occurred |
 | `interrupt` | `$msg->interrupt`, `$msg->sessionId` | Generation paused for human input; no `result` follows in that stream |
@@ -1815,33 +1886,46 @@ on whether a human can be asked.
 | ephemeral | `'approval'` | Nothing can approve, so the plan is returned and the run ends with `RunTerminationReason::PlanReady`. `QueryResult->text` is the plan |
 | any | `'auto'` | Switches to `default` and injects the plan, with no approval step |
 
-The durable path reuses the ordinary interrupt mechanism, so
-`interruptOn['ExitPlanMode']` is armed for you when the run starts in plan mode.
-Set it to `false` to opt out, which falls back to handing the plan back.
+Enable `ExitPlanMode` explicitly. Also enable `EnterPlanMode` if the model
+should be able to switch into plan mode during a normal run. A mode change
+must be the only action in its batch. A durable run with the default
+`planExitPolicy` requires a human decision even when `hitlMode` is `auto` or
+`smart`. Setting `interruptOn['ExitPlanMode']` to `false` hands the plan back.
 
 ```php
+$config = new HaoCodeConfig(
+    permissionMode: 'plan',
+    allowedTools: ['Read', 'Glob', 'ExitPlanMode'],
+    ephemeral: false,
+);
 try {
-    $result = $haoCode->query('Design the billing migration', new HaoCodeConfig(
-        permissionMode: 'plan',
-        ephemeral: false,
-    ));
+    $result = HaoCode::query('Design the billing migration', $config);
 } catch (HumanInterruptException $e) {
-    // One action, named ExitPlanMode, carrying the plan for review.
-    $result = $haoCode->resumeInterrupt(
-        $e->interrupt->id,
-        [HumanDecision::approve($e->interrupt->actions[0]->id)],
+    $interrupt = $e->interrupt;
+    $action = $interrupt->actions[0];
+    // CLI example. A web app can collect the decision in a separate request.
+    if ($action->toolName !== 'ExitPlanMode') {
+        throw $e;
+    }
+    echo $action->input['plan'] ?? 'Review the session plan file.', "\nApprove? [y/N] ";
+    if (trim((string) fgets(STDIN)) !== 'y') {
+        throw $e;
+    }
+    $result = HaoCode::resumeInterrupt(
+        $interrupt->sessionId,
+        $interrupt->id,
+        [HumanDecision::approve($action->id)],
+        $config,
     );
 }
 ```
 
-Two things to know. The mode switch is in-memory and is not written to the run
-snapshot, so a later `resume()` of the same session should pass
-`permissionMode: 'default'` itself. And a nested agent never inherits an
-escalating policy: it hands its plan back to its caller instead of changing any
-permission mode.
-
-`RunTerminationReason::PlanReady` is a new case on an `@api` enum. A host with an
-exhaustive `match` over termination reasons must add an arm for it.
+The interrupt checkpoint keeps the active mode and exit policy. Recovery
+honors the more restrictive permission mode from the checkpoint and the
+supplied configuration. An approved exit switches the active mode to
+`default`. A live `Conversation` keeps the resulting mode for its next `send()`. A fresh
+`resume()` uses the host's supplied configuration. A nested agent hands the
+plan back to its caller. Approval leaves `allowedTools` unchanged.
 
 ---
 
@@ -1877,6 +1961,12 @@ permission layer rather than relying on prompts.
 Use `SendMessage` only while a member is `running` or `idle`, and call
 `TeamDelete` when the team is no longer needed.
 
+Each member starts on round 1. `SendMessage` queues another round. While it
+is pending or running, `TeamAwait` and `TeamCollect` withhold the previous
+result. Compare `requested_round` and `result_round` in each member record.
+A failed or stopped member reports its termination reason when available.
+
+
 Agent IDs and team names are restricted to filesystem-safe identifiers and
 cannot overwrite an existing background run. Their manifests, mailboxes, and
 task records are stored below the configured runtime storage path in
@@ -1889,16 +1979,32 @@ finishes: at the next turn boundary the root run injects a
 `# Background task updates` block naming each finished task and carrying its
 result. The model does not have to poll `TaskGet` to notice that work is done.
 
-Delivery happens exactly once. A completion is claimed under the state lock as
-it is announced, and reading a terminal result through `TaskGet` claims it the
-same way, so a result is never reported twice. Only a root run announces
-completions, and only for tasks owned by its own session, so a nested agent
-never sees a sibling's results.
+The SDK acknowledges a notice after a model request containing it returns.
+A failed request leaves an agent's notice available to the owning session.
+A crash between receiving the response and saving the acknowledgement can
+cause redelivery. Deduplicate by the notice ID if a repeated result could
+cause a side effect. A `TaskGet` result delivered to the model can also
+acknowledge completion.
 
-Background Bash output up to 8 KB is inlined in the notice, which also reaps the
-task. A larger output is announced by size only; fetch it with the `BashOutput`
-tool, which takes the `task_id` from the start message. `BashOutput` must be in
-`allowedTools` alongside `Bash` for the model to be able to call it.
+Background Bash jobs are process-local. Output up to 8 KB is included in the
+notice and reaped on acknowledgement. Larger output is announced by size.
+Enable `BashOutput` alongside `Bash` and pass the original `task_id` to read it.
+
+### Task records and worker recovery
+
+`TodoWrite` displays a checklist for the current interaction. Use `TaskCreate`
+for a stored record. New tool-created tasks are scoped to the creating session
+for `TaskList`, `TaskGet`, `TaskUpdate` and `TaskStop`. Stopping a task yields
+`stopped`. Older records without an owner retain their previous visibility.
+Keep separate storage paths for unrelated tenants.
+
+Team members and background agents use the same PHP worker loop. It drains
+queued messages in order. On a later status read or admission the manager
+checks the recorded worker process where supported. Confirmed worker loss
+sets the agent to `dead` and its task to `failed`, freeing capacity. No
+automatic replay of potentially completed writes occurs. Hosts still own
+durable cross-machine queueing and supervision. For a single local consumer,
+see the [SQLite queue example](../examples/sdk-suite/README.md#single-machine-queue).
 
 Background capacity is admitted atomically per owner run. The states `pending`,
 `running`, `idle`, and `waiting_for_input` all occupy a slot. Existing state
@@ -2064,9 +2170,15 @@ $ticket->toJson();           // JSON string
 echo $ticket->queryResult->cost;
 ```
 
-With durable config (`ephemeral: false`) or an explicit budget/session, every
-schema retry reuses the same conversation so tool side effects and message
-history are not split across multiple session files.
+Every correction reuses the same conversation, including ephemeral runs.
+A `SubmitStructuredResult` mixed with another action rejects the entire batch.
+After submission or during JSON correction the runtime allows only the
+submission tool and plain text. Normal tool calls earlier in a run can still
+have side effects. Use a unique request ID for externally retried writes.
+
+Object and array types are validated before converting to PHP arrays. Use
+`toJson()` to preserve `{}`, `[]` and numeric object keys in SDK results.
+`toArray()` retains PHP's usual array representation.
 
 ---
 
@@ -2234,6 +2346,15 @@ $result = HaoCode::query('Do a big refactoring', new HaoCodeConfig(
 // reaches 100%. The request that crossed the limit may still complete.
 ```
 
+With `maxBudgetUsd`, the streaming API emits `budget_warning` when recorded
+spending reaches 80%. Check `$result->usage['budget_warning'] ?? false` for
+the current warning state. Input and output used to summarize history and
+produce a final answer count toward the same total. Cancelling after a
+provider reports usage retains those known tokens. Once the limit is met,
+no additional model request starts. In the absence of a per-run budget,
+`HAOCODE_COST_WARN` and `HAOCODE_COST_STOP` configure thresholds. A zero
+stop threshold blocks the first request.
+
 The built-in estimator has exact pricing for the Claude model IDs in
 `ModelCatalog`. Unknown and non-Anthropic models expose
 `$result->usage['cost_available'] === false`; `maxBudgetUsd` fails before the
@@ -2335,6 +2456,14 @@ $result = HaoCode::query('Run a full system health check', new HaoCodeConfig(
 
 ## Testing
 
+Run `php scripts/eval-agent.php` after `composer install` to check the fixed
+offline tasks, or add `--json` for per-task status, runtime and the pass rate.
+Each task reuses a regression test with scripted responses or a local process.
+The command runs with an isolated home and no inherited API keys. It exits
+nonzero for a missing, skipped, duplicated or failed task. The process checks
+require POSIX support. This measures runtime behavior with controlled inputs.
+Live answer quality and the production cost of an operation need separate data.
+
 The repository test infrastructure uses `MockAnthropicSse` to exercise the
 Anthropic-shaped SDK path without real API calls:
 
@@ -2349,6 +2478,8 @@ use Tests\Support\MockAnthropicSse;
 $requests = [];
 SdkRuntime::reset();
 $app = SdkRuntime::boot();
+SdkRuntime::config(['haocode.api_key' => 'test-key', 'haocode.api_base_url' => 'http://127.0.0.1:1']);
+// Passing connection overrides to HaoCodeConfig builds a separate client.
 $app->singleton(StreamingClient::class, function ($app) use (&$requests) {
     return new StreamingClient(
         apiKey: 'test-key',

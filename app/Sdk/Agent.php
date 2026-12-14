@@ -2,8 +2,8 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Sdk\Internal\AgentSettings;
 use HaoCode\Services\Agent\ContextPreset;
-use HaoCode\Services\Permissions\PermissionMode;
 use HaoCode\Sdk\Memory\MemoryStoreInterface;
 use HaoCode\Sdk\Sandbox\SandboxConfig;
 
@@ -29,6 +29,8 @@ use HaoCode\Sdk\Sandbox\SandboxConfig;
  */
 class Agent
 {
+    use AgentSettings;
+
     /**
      * @api
      */
@@ -61,13 +63,13 @@ class Agent
         public readonly ?string $appendSystemPrompt = null,
 
         /** @api */
-        public readonly bool $thinkingEnabled = false,
+        ?bool $thinkingEnabled = null,
 
         /** @api */
-        public readonly int $thinkingBudget = 10000,
+        ?int $thinkingBudget = null,
 
         /** @api */
-        public readonly string $permissionMode = 'default',
+        ?string $permissionMode = null,
 
         /**
          * @api
@@ -230,16 +232,16 @@ class Agent
         public readonly string $contextPreset = ContextPreset::CODING,
 
         /**
-         * What this run must achieve, in one or two sentences. When set, the model
-         * is asked once to check its final answer against it before the run ends.
+         * What this run must achieve. By default the model reviews its answer
+         * once. Supply goalVerifier to check it against host-owned evidence.
          *
          * @api
          */
         public readonly ?string $goal = null,
 
         /**
-         * How many goal checks a run may spend. 0 disables the check while keeping
-         * {@see $goal} available to the reminder.
+         * Maximum extra review or revision rounds (0-5). At zero a supplied
+         * goalVerifier still checks the answer once.
          *
          * @api
          */
@@ -264,13 +266,19 @@ class Agent
          * @api
          */
         public readonly string $planExitPolicy = 'approval',
+        /**
+         * Optional host check. Return true, false, or a short reason to revise the answer.
+         *
+         * @api
+         * @var (\Closure(string, string): (bool|string))|null
+         */
+        public readonly ?\Closure $goalVerifier = null,
     ) {
-        if (PermissionMode::tryFrom($this->permissionMode) === null) {
-            throw new \InvalidArgumentException(
-                "permissionMode must be 'default', 'plan', 'accept_edits', or 'bypass_permissions'; got '{$this->permissionMode}'.",
-            );
-        }
+        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget);
         ContextPreset::assertValid($this->contextPreset);
+        if ($this->goalVerifier !== null && trim((string) $this->goal) === '') {
+            throw new \InvalidArgumentException('goalVerifier requires a non-empty goal.');
+        }
     }
 
     /**
@@ -407,6 +415,7 @@ class Agent
             'goal' => $this->goal,
             'goalVerificationRounds' => $this->goalVerificationRounds,
             'goalReminder' => $this->goalReminder,
+            'goalVerifier' => $this->goalVerifier,
             'planExitPolicy' => $this->planExitPolicy,
             'ephemeral' => $this->ephemeral,
             'headers' => $this->headers,

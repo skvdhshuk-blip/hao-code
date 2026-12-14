@@ -3,7 +3,6 @@
 namespace HaoCode\Sdk;
 
 use HaoCode\Services\Agent\ContextPreset;
-use HaoCode\Services\Permissions\PermissionMode;
 
 trait HaoCodeConfigConstructConcern
 {
@@ -73,7 +72,7 @@ trait HaoCodeConfigConstructConcern
          *
          * @api
          */
-        public readonly string $permissionMode = 'default',
+        ?string $permissionMode = null,
         /**
          * Tools to allow. No tools are exposed by default. Use tool names like
          * ['Bash', 'Read', 'Write'], or ['*'] to explicitly allow all tools.
@@ -108,13 +107,13 @@ trait HaoCodeConfigConstructConcern
          *
          * @api
          */
-        public readonly bool $thinkingEnabled = false,
+        ?bool $thinkingEnabled = null,
         /**
          * Thinking token budget when thinking is enabled.
          *
          * @api
          */
-        public readonly int $thinkingBudget = 10000,
+        ?int $thinkingBudget = null,
         /**
          * Streaming text callback: fn(string $delta): void
          * Called for each text chunk as it arrives from the model.
@@ -410,16 +409,16 @@ trait HaoCodeConfigConstructConcern
          */
         public readonly string $contextPreset = ContextPreset::CODING,
         /**
-         * What this run must achieve, in one or two sentences. When set, the model
-         * is asked once to check its final answer against it before the run ends.
+         * What this run must achieve. By default the model reviews its answer
+         * once. Supply goalVerifier to check it against host-owned evidence.
          * Empty values normalize to null.
          *
          * @api
          */
         ?string $goal = null,
         /**
-         * How many goal checks a run may spend (0-5). 0 disables the check while
-         * keeping {@see $goal} available to the reminder.
+         * Maximum extra review or revision rounds (0-5). At zero a supplied
+         * goalVerifier still checks the answer once.
          *
          * @api
          */
@@ -444,13 +443,19 @@ trait HaoCodeConfigConstructConcern
          * @api
          */
         public readonly string $planExitPolicy = 'approval',
+        /**
+         * Optional host check. Return true, false, or a short reason to revise the answer.
+         *
+         * @api
+         * @var (\Closure(string, string): (bool|string))|null
+         */
+        public readonly ?\Closure $goalVerifier = null,
     ) {
-        if (PermissionMode::tryFrom($this->permissionMode) === null) {
-            throw new \InvalidArgumentException(
-                "permissionMode must be 'default', 'plan', 'accept_edits', or 'bypass_permissions'; got '{$this->permissionMode}'.",
-            );
-        }
+        $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget);
         ContextPreset::assertValid($this->contextPreset);
+        if ($this->goalVerifier !== null && trim((string) $goal) === '') {
+            throw new \InvalidArgumentException('goalVerifier requires a non-empty goal.');
+        }
         if ($hitlMode === null) {
             $this->hitlMode = null;
         } elseif (is_string($hitlMode) && in_array($hitlMode, ['ask', 'smart', 'auto'], true)) {

@@ -167,7 +167,7 @@ class SessionMemory
 
         $header = "Persistent memories from previous sessions (use MemoryRead tool to fetch full detail):";
         $lines = [$header];
-        $totalLen = strlen($header);
+        $totalLen = mb_strlen($header);
 
         foreach ($this->memories as $key => $entry) {
             $content = match ($level) {
@@ -182,11 +182,12 @@ class SessionMemory
 
             $mode = ($entry['summary_mode'] ?? '') === 'llm' ? '' : ' [raw]';
             $line = "- {$key}{$mode}: {$content}";
-            if ($totalLen + strlen($line) > $maxChars) {
-                break;
+            $lineLength = 1 + mb_strlen($line);
+            if ($totalLen + $lineLength > $maxChars) {
+                continue;
             }
             $lines[] = $line;
-            $totalLen += strlen($line);
+            $totalLen += $lineLength;
         }
 
         return implode("\n", $lines);

@@ -42,8 +42,6 @@ use HaoCode\Tools\FileWrite\FileWriteTool;
 use HaoCode\Tools\Glob\GlobTool;
 use HaoCode\Tools\Grep\GrepTool;
 use HaoCode\Tools\Lsp\LspTool;
-use HaoCode\Tools\Mcp\ListMcpResourcesTool;
-use HaoCode\Tools\Mcp\ReadMcpResourceTool;
 use HaoCode\Tools\Memory\MemoryReadTool;
 use HaoCode\Tools\Notebook\NotebookEditTool;
 use HaoCode\Tools\PlanMode\EnterPlanModeTool;
@@ -56,6 +54,7 @@ use HaoCode\Tools\Task\TaskGetTool;
 use HaoCode\Tools\Task\TaskListTool;
 use HaoCode\Tools\Task\TaskStopTool;
 use HaoCode\Tools\Task\TaskUpdateTool;
+use HaoCode\Tools\ToolSearch\ToolSearchTool;
 use HaoCode\Tools\Team\TeamCreateTool;
 use HaoCode\Tools\Team\TeamAwaitTool;
 use HaoCode\Tools\Team\TeamCollectTool;
@@ -176,6 +175,7 @@ final class SdkRuntime
     {
         BackgroundAgentManager::assertRuntimeResetSafe();
         BackgroundAgentManager::resetSignalReaper();
+        \HaoCode\Services\Lsp\LspClient::shutdownAll();
         self::$container = null;
     }
 
@@ -245,9 +245,7 @@ final class SdkRuntime
                 : null,
         ));
         $app->singleton(OutputStyleLoader::class);
-        $app->singleton(TieredSummarizer::class, fn (Container $app) => new TieredSummarizer(
-            settings: $app->make(SettingsManager::class),
-        ));
+        $app->singleton(TieredSummarizer::class, static fn () => new TieredSummarizer());
         $app->singleton(SessionMemory::class, fn (Container $app) => new SessionMemory(
             summarizer: $app->make(TieredSummarizer::class),
         ));
@@ -406,8 +404,7 @@ final class SdkRuntime
                 TeamCollectTool::class,
                 TeamListTool::class,
                 TeamDeleteTool::class,
-                ListMcpResourcesTool::class,
-                ReadMcpResourceTool::class,
+                ToolSearchTool::class,
                 MemoryReadTool::class,
                 SleepTool::class,
             ] as $toolClass) {

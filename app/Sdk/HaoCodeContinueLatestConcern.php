@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\HumanInterruptCoordinator;
@@ -41,6 +42,23 @@ trait HaoCodeContinueLatestConcern
         }
 
         return self::resume($sessionId, $config);
+    }
+
+    /** Read the latest persisted goal and verification progress for a durable session.
+     *
+     * @api
+     * @return array<string, mixed>|null
+     */
+    public static function getGoalState(string $sessionId): ?array
+    {
+        $entries = \HaoCode\Support\Runtime\SdkRuntime::app(SessionManager::class)->loadSession($sessionId) ?? [];
+        foreach (array_reverse($entries) as $entry) {
+            if (($entry['type'] ?? null) === 'goal_state') {
+                return $entry;
+            }
+        }
+
+        return null;
     }
 
     private static function restoreSourceAgentWorkingDirectory(
@@ -100,7 +118,7 @@ trait HaoCodeContinueLatestConcern
 
     private static function completeBackgroundInterruptOwner(
         HumanInterrupt $interrupt,
-        string $result,
+        QueryResult|Message $result,
         ?array $runSnapshot = null,
     ): void {
         $ownerId = $interrupt->sourceAgentId
@@ -114,10 +132,16 @@ trait HaoCodeContinueLatestConcern
         $backgroundAgents = \HaoCode\Support\Runtime\SdkRuntime::app(
             \HaoCode\Services\Agent\BackgroundAgentManager::class,
         );
-        $backgroundAgents->markCompleted($ownerId, $result);
+        $reason = $result->terminationReason ?? RunTerminationReason::Normal;
+        $state = $backgroundAgents->finish($ownerId, $reason, $result->text);
+        $status = match ($state['status'] ?? null) {
+            'completed' => 'completed',
+            'stopped' => 'stopped',
+            default => 'failed',
+        };
         $backgroundAgents->finalizeStoredWorktree($ownerId);
         \HaoCode\Support\Runtime\SdkRuntime::app(\HaoCode\Services\Task\TaskManager::class)
-            ->update($ownerId, 'completed', $result);
+            ->update($ownerId, $status, $result->text);
     }
 
     private static function restoreInterruptRunConfig(
@@ -125,15 +149,48 @@ trait HaoCodeContinueLatestConcern
         HumanInterrupt $interrupt,
         array $runSnapshot,
         array $checkpoint = [],
+        ?array $parentLink = null,
     ): HaoCodeConfig {
         $config = self::restoreSourceAgentWorkingDirectory($config, $interrupt, $runSnapshot);
         $values = get_object_vars($config);
+        if ($parentLink !== null) {
+            // The caller supplies the root config. Resolve the original child by
+            // its tool name without borrowing the root's verification callback.
+            $values['goal'] = $values['goalVerifier'] = $values['goalReminder'] = null;
+            $parent = \HaoCode\Support\Runtime\SdkRuntime::app(SessionManager::class)
+                ->getInterruptState($parentLink['parent_session_id'], $parentLink['parent_interrupt_id']);
+            $actions = array_column($parent['interrupt']['actions'] ?? [], 'tool_name', 'id');
+            $name = $actions[$parentLink['parent_action_id']] ?? null;
+            foreach ($config->tools as $tool) {
+                if ($tool instanceof AgentAsTool && $tool->name() === $name) {
+                    $values = $tool->goalSettings() + $values;
+                    break;
+                }
+            }
+        }
+        if (is_array($runSnapshot['goal_state'] ?? null)) {
+            $goal = $runSnapshot['goal_state'];
+            if ($values['goal'] !== null && trim($values['goal']) !== $goal['goal']) {
+                throw new \InvalidArgumentException('Cannot change the goal of an interrupted run.');
+            }
+            $values['goal'] = $goal['goal'];
+            $values['goalVerificationRounds'] = $goal['verification_rounds'];
+        } elseif (array_key_exists('goal_state', $runSnapshot)) {
+            $values['goal'] = $values['goalVerifier'] = null;
+        }
         if (is_int($runSnapshot['max_turns_remaining'] ?? null)
             && $runSnapshot['max_turns_remaining'] > 0) {
             $values['maxTurns'] = $runSnapshot['max_turns_remaining'];
         }
         if (($runSnapshot['read_only'] ?? false) === true) {
             $values['permissionMode'] = 'plan';
+        } elseif (is_string($runSnapshot['permission_mode'] ?? null)) {
+            $values['permissionMode'] = AgentRunContextFactory::stricterPermissionMode(
+                $config->permissionMode, $runSnapshot['permission_mode'],
+            );
+        }
+        if (($runSnapshot['plan_exit_mode'] ?? null) === 'approval') {
+            $values['planExitPolicy'] = 'approval';
         }
         if (is_array($runSnapshot['allowed_tools'] ?? null)) {
             $snapshotTools = array_values(array_filter(
@@ -254,20 +311,19 @@ trait HaoCodeContinueLatestConcern
             }
             $queryResult = self::propagateManagedWorktreeResult($parent->queryResult, $child);
 
-            return new StructuredResult(
-                $parent->toArray(),
-                $parent->rawText,
+            return StructuredResult::fromJson(
+                $parent->toJson(),
                 $queryResult instanceof QueryResult ? $queryResult : $parent->queryResult,
             );
         }
 
         $metadata = self::managedWorktreeMetadata($child->usage);
-        if ($metadata === []) {
+        if ($metadata === [] && $child->calls === []) {
             return $parent;
         }
 
         return new QueryResult(
-            text: self::appendManagedWorktreeNotice($parent->text, $metadata),
+            text: $metadata === [] ? $parent->text : self::appendManagedWorktreeNotice($parent->text, $metadata),
             usage: array_merge($parent->usage, $metadata),
             cost: $parent->cost,
             sessionId: $parent->sessionId,
@@ -276,7 +332,7 @@ trait HaoCodeContinueLatestConcern
             model: $parent->model,
             contextWindow: $parent->contextWindow,
             maxOutputTokens: $parent->maxOutputTokens,
-            calls: $parent->calls,
+            calls: [...$child->calls, ...$parent->calls],
         );
     }
 

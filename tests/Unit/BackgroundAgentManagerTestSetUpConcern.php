@@ -147,6 +147,24 @@ trait BackgroundAgentManagerTestSetUpConcern
         $this->assertSame('idle', $this->manager->get('agent_demo')['status']);
     }
 
+    public function test_next_controller_detects_a_lost_worker_before_admission_and_reports_failure(): void
+    {
+        if (! function_exists('posix_kill')) {
+            $this->markTestSkipped('Process liveness checks are not available.');
+        }
+        $tasks = new TaskManager($this->tempDir.'/tasks');
+        $tasks->createWithId('lost', 'Job', 'Running');
+        $this->manager->create('lost', 'Inspect repo', 'Explore', pid: 99999999, ownerRunId: 'controller');
+        $this->manager->markRunning('lost');
+        $next = new BackgroundAgentManager(
+            $this->tempDir, $tasks, new \HaoCode\Services\Agent\BackgroundAgentLimits(maxActivePerRun: 1),
+        );
+        $next->create('replacement', 'Other work', 'Explore', ownerRunId: 'controller');
+        $this->assertSame('dead', $next->get('lost')['status']);
+        $this->assertSame('failed', $tasks->get('lost')->status);
+        $this->assertSame(['lost'], array_column($next->pendingCompletionNotices('controller'), 'id'));
+    }
+
     public function test_refresh_status_persists_dead_process(): void
     {
         $this->manager->create('agent_demo', 'Inspect repo', 'Explore', pid: 99999999);
@@ -251,7 +269,7 @@ trait BackgroundAgentManagerTestSetUpConcern
         } while (($agent['status'] ?? null) !== 'dead' && microtime(true) < $deadline);
 
         $this->assertSame('dead', $agent['status']);
-        $this->assertSame('completed', $tasks->get('agent_demo')->status);
+        $this->assertSame('failed', $tasks->get('agent_demo')->status);
     }
 
     public function test_reaper_tracks_a_child_that_reaches_terminal_state_before_exiting(): void
@@ -270,10 +288,16 @@ trait BackgroundAgentManagerTestSetUpConcern
 
         $this->manager->markCompleted('agent_demo', 'Done');
         $this->manager->attachProcess('agent_demo', $pid);
-        usleep(150_000);
-        $this->manager->get('agent_demo');
+        // A scheduled child may still be running after the nominal sleep.
+        // Only the manager may reap it. A positive PID here must still fail.
+        $deadline = microtime(true) + 2;
+        do {
+            usleep(20_000);
+            $this->manager->get('agent_demo');
+            $waited = pcntl_waitpid($pid, $status, WNOHANG);
+        } while ($waited === 0 && microtime(true) < $deadline);
 
-        $this->assertSame(-1, pcntl_waitpid($pid, $status, WNOHANG));
+        $this->assertSame(-1, $waited);
         $this->assertSame('completed', $this->manager->get('agent_demo')['status']);
     }
 

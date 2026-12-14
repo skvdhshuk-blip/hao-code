@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use HaoCode\Contracts\DeferredToolInterface;
+use HaoCode\Services\Agent\Runtime\AgentLoopToolProjection;
 use HaoCode\Services\Agent\Runtime\RevealedTools;
+use HaoCode\Services\Agent\ToolOrchestrator;
 use HaoCode\Tools\BaseTool;
 use HaoCode\Tools\ToolInputSchema;
 use HaoCode\Tools\ToolRegistry;
@@ -234,14 +236,19 @@ class ToolSearchToolTest extends TestCase
             revealedTools: $revealed,
         );
 
-        $this->assertSame([], $registry->toApiTools($revealed->snapshot()));
+        $registry->register(new ToolSearchTool);
+        $orchestrator = $this->createMock(ToolOrchestrator::class);
+        $small = new AgentLoopToolProjection($registry, $orchestrator, null, $revealed, inputLimit: 100);
+        $large = new AgentLoopToolProjection($registry, $orchestrator, null, $revealed);
+        $this->assertSame(['ToolSearch'], array_column($small->activeApiTools(), 'name'));
+        $this->assertSame(['mcp__server__lookup', 'ToolSearch'], array_column($large->activeApiTools(), 'name'));
 
         (new ToolSearchTool)->call(["query" => "lookup"], $context);
 
         $this->assertSame(["mcp__server__lookup"], $revealed->snapshot());
         $this->assertSame(
-            ["mcp__server__lookup"],
-            array_column($registry->toApiTools($revealed->snapshot()), "name"),
+            ['mcp__server__lookup', 'ToolSearch'],
+            array_column($small->activeApiTools(), 'name'),
         );
     }
 

@@ -9,6 +9,7 @@ use HaoCode\Services\OutputStyle\OutputStyleLoader;
 use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Sdk\Memory\MemoryStoreInterface;
 use HaoCode\Tools\Skill\SkillLoader;
+use HaoCode\Tools\Skill\SkillTool;
 use HaoCode\Tools\Memory\MemoryWriteTool;
 use HaoCode\Tools\ToolRegistry;
 use Tests\TestCase;
@@ -370,6 +371,24 @@ class ContextBuilderTest extends TestCase
         $this->assertStringNotContainsString('You are Hao Code, an embedded PHP agent SDK', $result[0]['text']);
     }
 
+    public function test_chinese_memory_uses_characters_and_an_oversized_row_does_not_hide_later_entries(): void
+    {
+        $memory = $this->createMock(MemoryStoreInterface::class);
+        $memory->expects($this->once())->method('all')->with('l2')->willReturn([
+            'usable' => str_repeat('中', 1100).'中文记录',
+            'oversized' => str_repeat('字', 4000),
+            'short' => '后续记录',
+        ]);
+        $text = $this->makeBuilder([
+            'settings' => $this->makeSettings(['memorySummaryLevel' => 'l2']),
+            'sessionMemory' => $memory,
+        ])->buildSystemPrompt()[0]['text'];
+
+        $this->assertStringContainsString('中文记录', $text);
+        $this->assertStringNotContainsString('oversized', $text);
+        $this->assertStringContainsString('后续记录', $text);
+    }
+
     public function test_session_memory_is_included_when_non_empty(): void
     {
         $sessionMemory = $this->makeSessionMemory("Remember: user prefers concise responses");
@@ -400,18 +419,16 @@ class ContextBuilderTest extends TestCase
         $this->assertStringContainsString('Never store credentials', $text);
     }
 
-    public function test_skills_section_included_when_non_empty(): void
+    public function test_skill_descriptions_require_an_invocable_skill_tool(): void
     {
         $skillLoader = $this->makeSkillLoader("/commit — Create a commit");
-        $result = $this->makeBuilder(['skillLoader' => $skillLoader])->buildSystemPrompt();
+        $registry = new ToolRegistry;
+        $builder = $this->makeBuilder(['skillLoader' => $skillLoader, 'toolRegistry' => $registry]);
+        $this->assertStringNotContainsString('/commit — Create a commit', $builder->buildSystemPrompt()[0]['text']);
+        $registry->register(new SkillTool($skillLoader));
+        $result = $builder->buildSystemPrompt();
         $this->assertStringContainsString('# Skills', $result[0]['text']);
         $this->assertStringContainsString('/commit', $result[0]['text']);
-    }
-
-    public function test_skills_section_includes_progressive_disclosure_protocol(): void
-    {
-        $skillLoader = $this->makeSkillLoader("/commit — Create a commit");
-        $result = $this->makeBuilder(['skillLoader' => $skillLoader])->buildSystemPrompt();
         $text = $result[0]['text'];
 
         $this->assertStringContainsString('How to use skills', $text);

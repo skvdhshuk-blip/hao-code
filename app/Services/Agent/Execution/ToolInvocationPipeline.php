@@ -151,7 +151,7 @@ trait ToolInvocationPipeline
                     ? $result
                     : ToolResult::aborted();
             } else {
-                $this->activateSkillScope($toolName, $result, $context);
+                $this->skillScope()->activate($toolName, $result);
 
                 // PostToolUse hooks (success path)
                 $postHookResult = $this->hookExecutor->execute('PostToolUse', [
@@ -424,11 +424,6 @@ trait ToolInvocationPipeline
     private function isAllowedByActiveSkillScope(string $toolName, array $input = []): bool
     {
         return $this->skillScope()->allows($toolName, $input, $this->resumeAllowedTools);
-    }
-
-    private function activateSkillScope(string $toolName, ToolResult $result, ?ToolUseContext $toolContext = null): void
-    {
-        $this->skillScope()->activate($toolName, $result, $toolContext);
     }
 
     /**

@@ -36,11 +36,6 @@ class AgentLoop
     /** @var array<int, array<string, mixed>>|null Cache-stable prompt for this loop/session. */
     private ?array $systemPrompt = null;
 
-    private int $totalInputTokens = 0;
-    private int $totalOutputTokens = 0;
-    private int $totalCacheCreationTokens = 0;
-    private int $totalCacheReadTokens = 0;
-
     /** Tracks the most recent API call's input token count for auto-compact decisions. */
     private int $lastTurnInputTokens = 0;
 
@@ -109,18 +104,22 @@ class AgentLoop
     /** Parent model captured for the current user turn, including HITL snapshots. */
     private ?string $runBaseModel = null;
 
-    private function completeRunOutcome(AgentRunOutcome $outcome): void
+    private function completeRunOutcome(AgentRunOutcome $outcome): AgentRunOutcome
     {
+        $outcome = $this->goalVerifier?->finish($this->sessionManager, $outcome) ?? $outcome;
         $this->runStateLifecycle->complete($outcome, $this->lastRunTurns, [
-            'input_tokens' => $this->totalInputTokens,
-            'output_tokens' => $this->totalOutputTokens,
-            'cache_creation_tokens' => $this->totalCacheCreationTokens,
-            'cache_read_tokens' => $this->totalCacheReadTokens,
+            'input_tokens' => $this->costTracker->localUsage()->getInputTokens(),
+            'output_tokens' => $this->costTracker->localUsage()->getOutputTokens(),
+            'cache_creation_tokens' => $this->costTracker->localUsage()->getCacheCreationTokens(),
+            'cache_read_tokens' => $this->costTracker->localUsage()->getCacheReadTokens(),
         ]);
+
+        return $outcome;
     }
 
     private function failRunOutcome(\Throwable $error): void
     {
+        $this->goalVerifier?->record($this->sessionManager, $error instanceof HumanInterruptException ? 'pending_approval' : 'failed');
         $snapshot = $error instanceof HumanInterruptException
             ? $this->buildRunSnapshot($this->lastRunTurns)
             : [];
@@ -210,8 +209,13 @@ class AgentLoop
      *
      * @internal
      */
-    public function configureGoal(?string $goal, ?array $reminder = null, int $verificationRounds = 1): void
-    {
+    public function configureGoal(
+        ?string $goal,
+        ?array $reminder = null,
+        int $verificationRounds = 1,
+        ?\Closure $verifier = null,
+        ?array $snapshot = null,
+    ): void {
         $goal = $goal === null ? null : (trim($goal) === '' ? null : trim($goal));
 
         if ($reminder !== null) {
@@ -223,9 +227,14 @@ class AgentLoop
             ));
         }
 
-        $this->goalVerifier = $goal !== null && $verificationRounds > 0
-            ? new GoalVerificationPolicy($goal, $verificationRounds)
+        $this->goalVerifier = $goal !== null
+            ? new GoalVerificationPolicy($goal, $verificationRounds, $verifier, $snapshot)
             : null;
+    }
+
+    public function goalState(): ?array
+    {
+        return $this->goalVerifier?->snapshot();
     }
 
     private function responseRetryPolicy(): AgentResponseRetryPolicy
@@ -461,6 +470,9 @@ class AgentLoop
         $agentScope = $agentSpan?->activate();
 
         try {
+            if (! $this->forceNoTools) {
+                $this->goalVerifier?->start($this->sessionManager);
+            }
             $outcome = $this->runInternal($userInput, $onTextDelta, $onToolStart, $onToolComplete, $onTurnStart, $onThinkingDelta);
             $this->lastRunModelCalls = $this->runContext?->usageAccumulator
                 ?->modelCallsSince($this->runCallOffset) ?? [];
@@ -468,11 +480,9 @@ class AgentLoop
             // masks the agent's final answer; a direct setAttribute bypasses
             // the sanitizer that startSpan() applies to its initial attributes.
             $this->tracer?->setAttribute($agentSpan, 'output.value', $outcome->text);
-            $this->tracer?->setAttribute($agentSpan, 'llm.token_count.prompt', $this->totalInputTokens);
-            $this->tracer?->setAttribute($agentSpan, 'llm.token_count.completion', $this->totalOutputTokens);
-            $this->completeRunOutcome($outcome);
-
-            return $outcome;
+            $this->tracer?->setAttribute($agentSpan, 'llm.token_count.prompt', $this->costTracker->localUsage()->getInputTokens());
+            $this->tracer?->setAttribute($agentSpan, 'llm.token_count.completion', $this->costTracker->localUsage()->getOutputTokens());
+            return $this->completeRunOutcome($outcome);
         } catch (\Throwable $e) {
             $this->failRunOutcome($e);
             $this->tracer?->recordException($agentSpan, $e);
@@ -529,24 +539,13 @@ class AgentLoop
         $this->runCallOffset = $this->runContext?->usageAccumulator?->modelCallCount() ?? 0;
         $originalModel = $this->runContext?->settings->getModel();
         $this->runBaseModel = $originalModel;
-        $restoredModelOverride = $this->toolOrchestrator->getActiveSkillModelOverride();
-        if ($restoredModelOverride !== null) {
-            // A durable interrupt can occur after an inline Skill activated but
-            // before the next model request. Apply the restored override before
-            // that first resumed request, just as runInternal() does between
-            // ordinary tool turns.
-            $this->runContext?->settings->set('model', $restoredModelOverride);
-        }
-
         try {
             if ($this->abortRequestedChecker !== null && ($this->abortRequestedChecker)()) {
                 $this->lastRunTurns = 0;
                 $this->abort();
 
                 $outcome = AgentRunOutcome::cancelled();
-                $this->completeRunOutcome($outcome);
-
-                return $outcome;
+                return $this->completeRunOutcome($outcome);
             }
             $context = $this->toolUseContext ??= new ToolUseContext(
                 workingDirectory: $this->workingDirectory ?? (getcwd() ?: '/'),
@@ -560,6 +559,7 @@ class AgentLoop
                 },
                 turnInjections: $this->turnInjections,
                 planFilePath: $this->sessionManager->getPlanFilePath(),
+                revealedTools: $this->revealedTools(),
             );
             $context->beginReadReceiptBatch();
             $readReceiptBatchCommitted = false;
@@ -577,10 +577,12 @@ class AgentLoop
                 $this->interruptSourceAgentId = $resolution['interrupt']->sourceAgentId;
                 $this->interruptSourceTeam = $resolution['interrupt']->sourceTeam;
                 $this->queueCheckpointReadReceiptsForVisibleResults($resolution['checkpoint'], $context);
-                $this->messageHistory->addToolResultMessage(
-                    $resolution['results'],
-                    $this->turnInjections->drain(0, $this->sessionManager->getSessionId()),
-                );
+                $modelOverride = $this->toolOrchestrator->getActiveSkillModelOverride();
+                if ($modelOverride !== null) {
+                    $this->runContext?->settings->set('model', $modelOverride);
+                }
+                [$injected] = $this->turnInjections->drainForTools(0, $this->sessionManager->getSessionId());
+                $this->messageHistory->addToolResultMessage($resolution['results'], $injected);
                 $context->commitReadReceiptBatch();
                 $readReceiptBatchCommitted = true;
             } finally {
@@ -590,9 +592,7 @@ class AgentLoop
             }
 
             $outcome = $this->runInternal(null, $onTextDelta, $onToolStart, $onToolComplete, $onTurnStart, $onThinkingDelta);
-            $this->completeRunOutcome($outcome);
-
-            return $outcome;
+            return $this->completeRunOutcome($outcome);
         } catch (\Throwable $error) {
             $this->failRunOutcome($error);
             throw $error;

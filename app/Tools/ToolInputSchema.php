@@ -14,6 +14,7 @@ class ToolInputSchema
 
     public function __construct(
         private readonly array $jsonSchema,
+        private readonly bool $decodedObject = false,
     ) {}
 
     /**
@@ -38,9 +39,10 @@ class ToolInputSchema
     public function validate(array $input): array
     {
         $this->assertValidDefinition();
+        // Preserve numeric object keys only when the decoder confirmed a JSON object.
         $data = $input === []
             ? new \stdClass()
-            : json_decode((string) json_encode($input, JSON_UNESCAPED_SLASHES));
+            : json_decode((string) json_encode($this->decodedObject ? (object) $input : $input, JSON_UNESCAPED_SLASHES));
 
         try {
             $this->compiledSchema?->in($data, new Context(new DenyRemoteRefProvider));

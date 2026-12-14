@@ -16,6 +16,9 @@ class PlanModeToolsTest extends TestCase
         $this->context = new ToolUseContext(
             workingDirectory: sys_get_temp_dir(),
             sessionId: 'test',
+            runContext: \HaoCode\Sdk\AgentRunContextFactory::make(new \HaoCode\Sdk\HaoCodeConfig(
+                cwd: sys_get_temp_dir(),
+            )),
         );
     }
 
@@ -36,9 +39,12 @@ class PlanModeToolsTest extends TestCase
         $this->assertTrue((new EnterPlanModeTool)->isReadOnly([]));
     }
 
-    public function test_enter_is_concurrency_safe(): void
+    public function test_enter_changes_permission_in_the_parent_process(): void
     {
-        $this->assertTrue((new EnterPlanModeTool)->isConcurrencySafe([]));
+        $tool = new EnterPlanModeTool;
+        $this->assertFalse($tool->isConcurrencySafe([]));
+        $tool->call([], $this->context);
+        $this->assertSame('plan', $this->context->runContext->settings->getPermissionMode()->value);
     }
 
     public function test_enter_call_returns_success(): void
@@ -84,6 +90,7 @@ class PlanModeToolsTest extends TestCase
 
     public function test_exit_reports_when_no_plan_exists(): void
     {
+        (new EnterPlanModeTool)->call([], $this->context);
         $result = (new ExitPlanModeTool)->call([], $this->context);
 
         $this->assertTrue($result->isError);

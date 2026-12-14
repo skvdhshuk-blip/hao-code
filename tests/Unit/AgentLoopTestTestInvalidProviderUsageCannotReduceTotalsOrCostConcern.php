@@ -194,8 +194,7 @@ trait AgentLoopTestTestInvalidProviderUsageCannotReduceTotalsOrCostConcern
             hooks: null,
             sessions: $sessions,
             isCancelled: static fn (): bool => false,
-            normalizeUsage: static fn (array $usage): array => $usage,
-            recordUsage: static function (array $usage): void {},
+            recordContextSize: static function (int $input): void {},
         );
 
         $this->assertSame([], $toolsOverride);

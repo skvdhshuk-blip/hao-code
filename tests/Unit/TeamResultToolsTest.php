@@ -42,6 +42,34 @@ class TeamResultToolsTest extends TestCase
         rmdir($this->root);
     }
 
+    public function test_only_the_result_of_the_latest_dispatch_can_satisfy_await(): void
+    {
+        $this->teams->create('research', [['role' => 'docs', 'prompt' => 'Read docs']]);
+        $id = 'research_docs';
+        $this->agents->create($id, 'First', 'Explore');
+        $this->agents->recordResult($id, 'first');
+        $second = $this->agents->queueMessage($id, 'Second');
+        $read = fn () => $this->collector->collect('research')['members'][0];
+        $this->assertSame('pending', $read()['outcome']);
+        $this->assertNull($read()['termination_reason']);
+        $this->assertNull($read()['result']);
+        $this->assertSame($second['round'], $this->agents->popNextMessage($id)['round']);
+        $this->assertSame('running', $read()['status']);
+        $this->assertNull($read()['result']);
+
+        $third = $this->agents->queueMessage($id, 'Third');
+        $this->agents->recordResult($id, 'second');
+        $this->assertSame('pending', $read()['outcome']);
+        $this->assertNull($read()['termination_reason']);
+        $this->assertNull($read()['result']);
+        $this->agents->popNextMessage($id);
+        $this->agents->recordResult($id, 'third');
+        $this->assertSame($third['round'], $read()['result_round']);
+        $this->assertSame('succeeded', $read()['outcome']);
+        $this->assertSame('normal', $read()['termination_reason']);
+        $this->assertSame('third', $read()['result']);
+    }
+
     public function test_collect_returns_complete_structured_results(): void
     {
         $this->seedTeam();
@@ -114,6 +142,8 @@ class TeamResultToolsTest extends TestCase
         $this->assertSame(1, $payload['summary']['pending']);
         $this->assertSame(0, $payload['summary']['succeeded']);
         $this->assertSame('pending', $payload['members'][0]['outcome']);
+        $this->assertNull($payload['members'][0]['result']);
+        $this->assertNull($payload['members'][0]['termination_reason']);
     }
 
     public function test_collect_does_not_surface_stale_interrupt_after_completion(): void

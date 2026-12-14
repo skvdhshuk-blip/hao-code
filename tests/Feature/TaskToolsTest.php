@@ -154,6 +154,19 @@ class TaskToolsTest extends TestCase
         $this->assertSame('Persisted task', $tasks[0]->subject);
     }
 
+    public function test_tasks_created_by_tools_are_scoped_to_the_creating_session(): void
+    {
+        (new TaskCreateTool)->call(['subject' => 'private task', 'activeForm' => 'working'], $this->context);
+        $task = $this->manager->list()[0];
+        $other = new ToolUseContext($this->tmpDir, 'other-session');
+        $this->assertStringNotContainsString('private task', (new TaskListTool)->call([], $other)->output);
+        $this->assertTrue((new TaskGetTool)->call(['id' => $task->id], $other)->isError);
+        $this->assertTrue((new TaskStopTool)->call(['id' => $task->id], $other)->isError);
+        $this->assertTrue((new TaskUpdateTool)->call(['id' => $task->id, 'status' => 'completed'], $other)->isError);
+        $this->assertSame('pending', $this->manager->get($task->id)->status);
+        $this->assertFalse((new TaskGetTool)->call(['id' => $task->id], $this->context)->isError);
+    }
+
     public function test_create_tool_is_not_read_only(): void
     {
         $this->assertFalse((new TaskCreateTool)->isReadOnly([]));
@@ -358,7 +371,7 @@ class TaskToolsTest extends TestCase
         $this->assertStringContainsString('stopped', strtolower($result->output));
 
         $stopped = $this->manager->get($task->id);
-        $this->assertSame('completed', $stopped->status);
+        $this->assertSame('stopped', $stopped->status);
         $this->assertSame('Stopped by user', $stopped->result);
     }
 
@@ -409,9 +422,9 @@ class TaskToolsTest extends TestCase
 
         $this->assertFalse($result->isError);
         $this->assertStringContainsString('pending interrupt was cancelled', $result->output);
-        $this->assertSame('completed', $this->backgroundAgentManager->get('agent_demo')['status']);
+        $this->assertSame('stopped', $this->backgroundAgentManager->get('agent_demo')['status']);
         $this->assertFalse($this->backgroundAgentManager->isStopRequested('agent_demo'));
-        $this->assertSame('completed', $this->manager->get('agent_demo')->status);
+        $this->assertSame('stopped', $this->manager->get('agent_demo')->status);
         $this->assertSame(
             'interrupt_cancelled',
             $this->sessionManager->getInterruptState(

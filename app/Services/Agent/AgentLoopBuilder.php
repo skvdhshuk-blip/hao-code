@@ -52,6 +52,7 @@ final class AgentLoopBuilder
                 readOnly: $invocation->readOnly,
                 omitProjectInstructions: $invocation->omitProjectInstructions,
                 agentType: $invocation->agentType,
+                sameRun: $invocation->parentRunContext === null && $invocation->parentToolRegistry === null,
             );
         } elseif ($context === null && $requiresScope) {
             $projectDirectory = ($invocation->workingDirectory ?? getcwd()) ?: '/';
@@ -193,6 +194,7 @@ final class AgentLoopBuilder
                 $settings->getContextWindow(),
                 $maxInputTokens,
                 $persistence->sessionManager,
+                $costTracker,
             ),
             costTracker: $costTracker,
             toolRegistry: $toolRegistry,

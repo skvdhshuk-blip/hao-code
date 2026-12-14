@@ -12,6 +12,7 @@ use HaoCode\Contracts\RunTerminationReason;
  * - tool_start: tool execution began
  * - tool_result: tool execution completed
  * - turn: a new agent turn started
+ * - budget_warning: the spending warning threshold was reached
  * - result: final result with usage/cost
  * - error: an error occurred
  * - interrupt: generation paused for a durable human decision
@@ -83,13 +84,25 @@ class Message
         string $output,
         bool $isError = false,
         ?int $durationMs = null,
+        ?RunTerminationReason $terminationReason = null,
     ): self {
         return new self(
             type: 'tool_result',
+            terminationReason: $terminationReason,
             toolName: $toolName,
             toolOutput: $output,
             toolIsError: $isError,
             durationMs: $durationMs,
+        );
+    }
+
+    /** @api */
+    public static function budgetWarning(float $cost, float $threshold): self
+    {
+        return new self(
+            type: 'budget_warning',
+            text: sprintf('Spending reached the budget warning threshold of $%.6f.', $threshold),
+            cost: $cost,
         );
     }
 

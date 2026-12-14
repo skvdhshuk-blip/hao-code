@@ -2,7 +2,7 @@
 
 namespace HaoCode\Sdk;
 
-use HaoCode\Services\Permissions\PermissionMode;
+use HaoCode\Sdk\Internal\AgentSettings;
 
 /**
  * Configuration for HaoCode SDK queries.
@@ -14,6 +14,7 @@ use HaoCode\Services\Permissions\PermissionMode;
  */
 class HaoCodeConfig
 {
+    use AgentSettings;
     use HaoCodeConfigConstructConcern;
     use HaoCodeConfigToolFilterConcern;
 
@@ -65,8 +66,7 @@ class HaoCodeConfig
     public readonly ?string $hitlAllowlistPath;
 
     /**
-     * What this run must achieve, in one or two sentences. When set, the model is
-     * asked once to check its final answer against it before the run ends.
+     * What this run must achieve. Supply goalVerifier for independent checking.
      *
      * @api
      */

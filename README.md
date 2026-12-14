@@ -504,9 +504,10 @@ foreach (HaoCode::stream('Explain PHP Fibers in three sentences') as $message) {
 Terminal results expose `RunTerminationReason` through
 `QueryResult::$terminationReason` and terminal
 `Message::$terminationReason`. Values are `normal`, `cancelled`,
-`budget_exhausted`, `turn_limit`, and `repeated_tool_failure`. Use this enum for
-control flow; the v1 compatibility strings such as `(aborted)` remain unchanged
-and are not status indicators.
+`budget_exhausted`, `turn_limit`, `repeated_tool_failure`, `plan_ready`,
+`structured_result` and `goal_unmet`. Branch on the enum when deciding
+whether to use a result. Child agent `tool_result` messages also carry their
+termination reason. Update exhaustive `match` expressions for `goal_unmet`.
 
 Provider-controlled streaming input is bounded: provider SSE lines and
 multiline events over 4 MiB fail with a `protocol_error`, and provider error
@@ -521,6 +522,25 @@ One-shot streams own their runtime resources. Once `Runner::stream()`,
 already been released; retaining that completed Generator does not keep the run
 alive. A further durable `interrupt` still preserves its sandbox lease for the
 next resume.
+
+## Verifying an outcome
+
+Use `goalVerifier` to check a candidate answer with PHP. Returning `true`
+accepts it immediately. A short string gives the model feedback. Set
+`goalVerificationRounds` to bound how often the model may try again.
+
+```php
+$result = HaoCode::query('Add 500 and 750. Reply with digits only.', new HaoCodeConfig(
+    goal: 'Match the total in cents.',
+    goalVerifier: static fn (string $goal, string $text): bool => trim($text) === '1250',
+    goalVerificationRounds: 1,
+));
+echo $result->usage['goal_status'];
+```
+
+Only a successful host check produces `verified`. With `goal` alone, the
+default review is marked `self_reviewed`. See [goal state and approval
+recovery](docs/SDK.md#staying-on-task-in-long-runs) and the [offline example](examples/sdk-suite/16-goal-verification.php).
 
 ## Conversations
 
@@ -654,13 +674,10 @@ $result = HaoCode::structured('Classify: "payment failed"', [
 echo $result->category;
 ```
 
-Schema and JSON-parse retries always reuse one in-memory `Conversation` (even
-when `ephemeral: true`) so tool side effects and transcript history stay in the
-same agent run. `ephemeral` only controls durable session persistence, not retry
-isolation. Correction turns ask for fixed JSON only and tell the model not to
-repeat completed side effects. `StructuredResult::toJson()` preserves Unicode
-and slashes and throws `JsonException` when the result cannot be JSON-encoded;
-`__toString()` uses the same encoding policy with pretty printing.
+Schema and JSON corrections reuse one conversation. The SDK blocks business
+tools during correction and rejects batches that mix a final submission with
+another action. Use `StructuredResult::toJson()` to preserve object and array
+types, including nested `{}` and `[]`.
 
 ## MCP Tools
 
@@ -900,6 +917,10 @@ further before their costs are merged. On HITL resume, the effective limit is
 `min(snapshot limit, current config maxBudgetUsd)` so a tighter caller budget
 is never ignored.
 
+Model-generated history summaries count toward this budget. A stream emits
+`budget_warning` at the warning threshold (80% with `maxBudgetUsd`). Read
+`$result->usage['budget_warning'] ?? false` for the warning state.
+
 ## Callbacks And Abort
 
 `HaoCodeConfig` supports callbacks for text and thinking deltas, tool starts,
@@ -984,6 +1005,7 @@ application-owned store.
 | `examples/agentrun-ml-clustering-agent.php` | AgentRun sandbox ML clustering demo |
 | `examples/support-ops-agent.php` | End-to-end support operations agent |
 | `examples/weather-agent.php` | Custom tool example |
+| `examples/sdk-suite/17-queue-worker.php` | Optional [single-machine SQLite consumer](examples/sdk-suite/README.md#single-machine-queue) with explicit recovery of unknown outcomes |
 | `examples/sdk-suite/` | Focused examples for query, streaming, conversation, structured output, abort, credential pools, patching, MCP, and provider matrix |
 
 ## Built-in Web Search
@@ -1008,6 +1030,11 @@ for the input and data contracts.
 - [SDK example suite](examples/sdk-suite/README.md)
 
 ## Source Quality Gates
+
+Run `php scripts/eval-agent.php` for the offline agent regression tasks.
+`--json` prints individual results and the pass rate. The tasks use local
+fixtures and processes and require the development dependencies and POSIX.
+See [testing](docs/SDK.md#testing) for scope and exit status.
 
 Every Git-tracked PHP file is limited to 800 physical lines. The limit is a
 guardrail for a cohesive domain file, not a target to split by. The rule has no

@@ -120,19 +120,7 @@ final class BudgetLedger
 
     public function getLimit(): float
     {
-        $handle = $this->open();
-        try {
-            if (! flock($handle, LOCK_SH)) {
-                throw new \RuntimeException('Could not lock the shared budget ledger.');
-            }
-            $state = $this->readState($handle);
-            $this->limit = min($this->limit, $state['limit']);
-
-            return $this->limit;
-        } finally {
-            @flock($handle, LOCK_UN);
-            fclose($handle);
-        }
+        return $this->status()['limit'];
     }
 
     public function add(float $cost): float
@@ -161,22 +149,18 @@ final class BudgetLedger
 
     public function getSpent(): float
     {
-        $handle = $this->open();
-        try {
-            if (! flock($handle, LOCK_SH)) {
-                throw new \RuntimeException('Could not lock the shared budget ledger.');
-            }
-            $state = $this->readState($handle);
-            $this->limit = min($this->limit, $state['limit']);
-
-            return $state['spent'];
-        } finally {
-            @flock($handle, LOCK_UN);
-            fclose($handle);
-        }
+        return $this->status()['spent'];
     }
 
     public function shouldStop(): bool
+    {
+        return $this->status()['exhausted'];
+    }
+
+    /** Read spending and the possibly tightened limit under the same lock.
+     * @return array{spent: float, limit: float, exhausted: bool}
+     */
+    public function status(): array
     {
         $handle = $this->open();
         try {
@@ -184,10 +168,13 @@ final class BudgetLedger
                 throw new \RuntimeException('Could not lock the shared budget ledger.');
             }
             $state = $this->readState($handle);
-            // Adopt a tighter disk limit so pre-tighten holders stop correctly.
             $this->limit = min($this->limit, $state['limit']);
 
-            return $state['spent'] >= $this->limit;
+            return [
+                'spent' => $state['spent'],
+                'limit' => $this->limit,
+                'exhausted' => $state['spent'] >= $this->limit,
+            ];
         } finally {
             @flock($handle, LOCK_UN);
             fclose($handle);

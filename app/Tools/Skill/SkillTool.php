@@ -102,7 +102,16 @@ DESC;
 
         $skill = $loader->findSkill($skillName);
         if ($skill === null) {
-            return $this->listSkills($loader, "Unknown skill: /{$skillName}");
+            return ToolResult::error($this->listSkills($loader, "Unknown skill: /{$skillName}")->output);
+        }
+
+        $model = $skill->model;
+        if ($skill->context !== 'fork') {
+            try {
+                $model = SkillModelResolver::resolve($model, $context->runContext?->settings->getProviderType() ?? 'anthropic');
+            } catch (\InvalidArgumentException $e) {
+                return ToolResult::error($e->getMessage());
+            }
         }
 
         // Expand the skill prompt with argument substitution
@@ -134,7 +143,7 @@ PROMPT;
         $metadata = [
             'skill' => $skillName,
             'allowed_tools' => $skill->allowedTools,
-            'model_override' => $skill->model,
+            'model_override' => $model,
             'context' => $skill->context,
             'skill_dir' => $skill->skillDir !== '' ? $skill->skillDir : null,
         ];

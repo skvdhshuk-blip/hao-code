@@ -10,6 +10,7 @@ use HaoCode\Services\Settings\ModelCatalog;
 class CostTracker
 {
     private float $totalCost = 0.0;
+    private readonly UsageAccumulator $localUsage;
     private float $warnThreshold;
     private float $stopThreshold;
     private bool $warnedAtThreshold = false;
@@ -23,12 +24,18 @@ class CostTracker
         private readonly ?BudgetLedger $budgetLedger = null,
         private readonly ?UsageAccumulator $usageAccumulator = null,
     ) {
+        $this->localUsage = new UsageAccumulator;
         $sharedLimit = $budgetLedger?->getLimit();
         $this->warnThreshold = $warnThreshold
-            ?? ($sharedLimit !== null ? $sharedLimit * 0.8 : (float) ($_ENV['HAOCODE_COST_WARN'] ?? 5.00));
-        $this->stopThreshold = $stopThreshold
-            ?? $sharedLimit
-            ?? (float) ($_ENV['HAOCODE_COST_STOP'] ?? 50.00);
+            ?? ($sharedLimit !== null ? $sharedLimit * 0.8 : self::threshold('HAOCODE_COST_WARN', 5.0));
+        $this->stopThreshold = $stopThreshold ?? $sharedLimit ?? self::threshold('HAOCODE_COST_STOP', 50.0);
+    }
+
+    private static function threshold(string $name, float $default): float
+    {
+        $value = $_ENV[$name] ?? $_SERVER[$name] ?? getenv($name);
+
+        return $value === false ? $default : (float) $value;
     }
 
     private string $currentModel = ModelCatalog::SONNET;
@@ -96,6 +103,29 @@ class CostTracker
         return $this->getPricing() !== null;
     }
 
+    public function localUsage(): UsageAccumulator
+    {
+        return $this->localUsage;
+    }
+
+    /** Record all responses, including compaction and the final no-tools answer. */
+    public function recordResponse(array $usage, ?string $model): int
+    {
+        $usage = UsageAccumulator::normalize($usage);
+        $input = $usage['context_input_tokens'];
+        $output = $usage['output_tokens'];
+        $write = $usage['cache_creation_input_tokens'];
+        $read = $usage['cache_read_input_tokens'];
+        $this->localUsage->add($input, $output, $write, $read);
+        $this->usageAccumulator?->add($input, $output, $write, $read);
+        if ($model !== null) {
+            $this->setResponseModel($model);
+        }
+        $this->addUsage($usage['input_tokens'], $output, $write, $read);
+
+        return $input;
+    }
+
     /**
      * Add cost from a single API call.
      */
@@ -119,7 +149,12 @@ class CostTracker
             ?? $this->usageAccumulator?->getCost()
             ?? $this->totalCost;
 
-        if (!$this->warnedAtThreshold && $globalCost >= $this->warnThreshold) {
+        $this->notifyWarning($globalCost);
+    }
+
+    private function notifyWarning(float $globalCost): void
+    {
+        if (! $this->warnedAtThreshold && $globalCost >= $this->warnThreshold) {
             $this->warnedAtThreshold = true;
             if ($this->onWarning) {
                 ($this->onWarning)($globalCost, $this->warnThreshold, 'warning');
@@ -142,6 +177,7 @@ class CostTracker
 
     public function reset(): void
     {
+        $this->localUsage->reset();
         $this->totalCost = 0.0;
         $this->warnedAtThreshold = false;
     }
@@ -164,8 +200,14 @@ class CostTracker
      */
     public function shouldStop(): bool
     {
-        return $this->budgetLedger?->shouldStop()
-            ?? $this->getTotalCost() >= $this->stopThreshold;
+        // A child can cross the threshold before the parent sends another request.
+        $budget = $this->budgetLedger?->status();
+        $spent = $budget['spent'] ?? $this->getTotalCost();
+        if ($spent > 0) {
+            $this->notifyWarning($spent);
+        }
+
+        return $budget['exhausted'] ?? $spent >= $this->stopThreshold;
     }
 
     /**
@@ -179,6 +221,22 @@ class CostTracker
     public function setOnWarning(callable $callback): void
     {
         $this->onWarning = $callback;
+    }
+
+    /** Attach a stream listener for the lifetime of one SDK operation. */
+    public function subscribeWarning(callable $listener): \Closure
+    {
+        $previous = $this->onWarning;
+        $this->onWarning = static function (float $cost, float $threshold, string $type) use ($previous, $listener): void {
+            if ($previous !== null) {
+                $previous($cost, $threshold, $type);
+            }
+            $listener($cost, $threshold);
+        };
+
+        return function () use ($previous): void {
+            $this->onWarning = $previous;
+        };
     }
 
     public function getWarnThreshold(): float
@@ -207,9 +265,11 @@ class CostTracker
             return "Cost unavailable for model {$this->currentModel} ({$this->providerType})";
         }
 
-        $cost = '$' . number_format($this->getTotalCost(), 2);
-        $warn = '$' . number_format($this->warnThreshold, 2);
-        $stop = '$' . number_format($this->stopThreshold, 2);
+        $format = static fn (float $amount): string => '$'.number_format($amount, $amount < 0.01 ? 6 : 2);
+        $cost = $format($this->getTotalCost());
+        $warn = $format($this->warnThreshold);
+        $stop = $format($this->stopThreshold);
+
         return "Cost: {$cost} (warn at {$warn}, stop at {$stop})";
     }
 }

@@ -140,7 +140,7 @@ trait SdkRunFactoryStageResumeSnapshotConcern
                 : BudgetLedger::create($budgetLimit, $bootstrap->runtimeDefaults->budgetDirectory);
         }
         if ($budgetLedger !== null) {
-            $runContext = $runContext->fork(budgetLedger: $budgetLedger);
+            $runContext = $runContext->fork(budgetLedger: $budgetLedger, sameRun: true);
         }
         if ($resumeSnapshot !== null) {
             $baseModel = self::snapshotString($resumeSnapshot, 'base_model')
@@ -156,6 +156,7 @@ trait SdkRunFactoryStageResumeSnapshotConcern
                 worktreeBranch: self::snapshotString($resumeSnapshot, 'worktree_branch'),
                 managedWorktree: (bool) ($resumeSnapshot['managed_worktree'] ?? false),
                 backgroundOwnerAgentId: self::snapshotString($resumeSnapshot, 'background_owner_agent_id'),
+                sameRun: ($resumeSnapshot['plan_exit_mode'] ?? 'return') !== 'return',
             );
             foreach ([
                 'system_prompt' => 'system_prompt',
@@ -293,11 +294,13 @@ trait SdkRunFactoryStageResumeSnapshotConcern
                     watchBash: $watchesBash,
                 ));
             }
-
-            // Reminders and the goal check belong to the run the caller asked for.
-            // A nested agent has its own task and must not inherit them.
-            $loop->configureGoal($config->goal, $config->goalReminder, $config->goalVerificationRounds);
         }
+
+        // An AgentAsTool has its own config. Only its own explicit goal applies.
+        $loop->configureGoal(
+            $config->goal, $config->goalReminder, $config->goalVerificationRounds, $config->goalVerifier,
+            $resumeSnapshot['goal_state'] ?? null,
+        );
 
         $costTracker = $loop->getCostTracker();
         $costTracker->setProviderContext($providerType, $resolvedModel);

@@ -36,12 +36,17 @@ class TaskGetTool extends BaseTool
 
     public function call(array $input, ToolUseContext $context): ToolResult
     {
-        $task = $this->taskManager->get($input['id']);
+        $task = $this->taskManager->get($input['id'], $context->sessionId);
 
         if (!$task) {
             return ToolResult::error("Task not found: {$input['id']}");
         }
 
+        $agent = $this->backgroundAgentManager->refreshStatus($task->id);
+        if (($agent['status'] ?? null) === 'dead') {
+            // Refreshing a lost worker can transition its task to failed.
+            $task = $this->taskManager->get($task->id, $context->sessionId) ?? $task;
+        }
         $age = time() - $task->createdAt;
         $lines = [
             "Task: {$task->id}",
@@ -55,13 +60,16 @@ class TaskGetTool extends BaseTool
             $lines[] = "Description: {$task->description}";
         }
 
-        if ($task->result) {
+        if ($task->result && $agent === null) {
             $lines[] = "Result: {$task->result}";
         }
-
-        $agent = $this->backgroundAgentManager->refreshStatus($task->id);
         if ($agent !== null) {
             $lines[] = "Agent status: {$agent['status']}";
+            $currentResult = BackgroundAgentManager::currentResult($agent);
+            $terminal = in_array($agent['status'] ?? '', BackgroundAgentManager::TERMINAL, true);
+            if (($terminal || $currentResult !== null) && ! empty($agent['termination_reason'])) {
+                $lines[] = "Termination: {$agent['termination_reason']}";
+            }
             if (! empty($agent['pid'])) {
                 $lines[] = "PID: {$agent['pid']}";
             }
@@ -72,13 +80,18 @@ class TaskGetTool extends BaseTool
             if (! empty($agent['error'])) {
                 $lines[] = "Agent error: {$agent['error']}";
             }
-            if (! empty($agent['last_result'])) {
-                $lines[] = "Last response: {$agent['last_result']}";
+            if ($currentResult !== null && $currentResult !== '') {
+                $lines[] = "Last response: {$currentResult}";
             }
-            // The model has now seen this outcome, so the automatic completion
-            // notice must not repeat it on the next turn.
-            if (in_array($agent['status'] ?? '', ['completed', 'error', 'dead'], true)) {
-                $this->backgroundAgentManager->markCompletionNoticed($task->id);
+            if ($terminal) {
+                $acknowledge = fn () => $this->backgroundAgentManager->markCompletionNoticed(
+                    $task->id, $agent['notice_id'] ?? null,
+                );
+                if ($context->turnInjections !== null) {
+                    $context->turnInjections->trackDelivery('agent:'.$task->id, implode("\n", $lines), $acknowledge);
+                } else {
+                    $acknowledge();
+                }
             }
         }
 
@@ -86,4 +99,6 @@ class TaskGetTool extends BaseTool
     }
 
     public function isReadOnly(array $input): bool { return true; }
+
+    public function isConcurrencySafe(array $input): bool { return false; }
 }

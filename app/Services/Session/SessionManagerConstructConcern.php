@@ -341,9 +341,9 @@ trait SessionManagerConstructConcern
     }
 
     /** @internal */
-    public function resolveInterrupt(string $interruptId, array $toolResults): void
+    public function resolveInterrupt(string $interruptId, array $toolResults, ?string $userText = null): void
     {
-        $this->interruptLifecycle()->resolveInterrupt($interruptId, $toolResults);
+        $this->interruptLifecycle()->resolveInterrupt($interruptId, $toolResults, $userText);
     }
 
     /** @internal */

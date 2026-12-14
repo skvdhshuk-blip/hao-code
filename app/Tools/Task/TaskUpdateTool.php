@@ -34,14 +34,20 @@ class TaskUpdateTool extends BaseTool
 
     public function call(array $input, ToolUseContext $context): ToolResult
     {
-        $task = $this->taskManager->update(
+        $task = $this->taskManager->transition(
             id: $input['id'],
+            expectedStatuses: ['pending', 'in_progress', 'completed'],
             status: $input['status'],
             result: $input['result'] ?? null,
+            sessionId: $context->sessionId,
         );
 
         if (!$task) {
             return ToolResult::error("Task not found: {$input['id']}");
+        }
+
+        if ($task->status !== $input['status']) {
+            return ToolResult::error("Task {$task->id} is already {$task->status}.");
         }
 
         return ToolResult::success("Task {$task->id} updated: status={$task->status}");

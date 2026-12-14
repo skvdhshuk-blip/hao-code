@@ -74,7 +74,11 @@ final class RunStateLifecycle
         if ($this->journal === null) {
             return;
         }
-        $type = $outcome->status === RunStatus::Cancelled ? 'run.cancelled' : 'run.completed';
+        $type = match ($outcome->status) {
+            RunStatus::Cancelled => 'run.cancelled',
+            RunStatus::Failed => 'run.failed',
+            default => 'run.completed',
+        };
         $invocationId = $this->journal->invocationId() ?? $this->journal->beginInvocation();
         $event = $this->journal->record(
             RunEventPhase::Run,

@@ -68,6 +68,24 @@ class TieredMemoryTest extends TestCase
         $this->assertContains($result['mode'], ['llm', 'fallback']);
     }
 
+    public function test_default_summaries_stay_local_even_if_a_provider_key_is_present(): void
+    {
+        $client = $this->createMock(\Symfony\Contracts\HttpClient\HttpClientInterface::class);
+        $client->expects($this->never())->method('request');
+        $original = $_SERVER['ANTHROPIC_API_KEY'] ?? null;
+        $_SERVER['ANTHROPIC_API_KEY'] = 'test-only';
+        try {
+            $summary = (new TieredSummarizer($client))->summarize('私有项目的记忆');
+            $this->assertSame('fallback', $summary['mode']);
+        } finally {
+            if ($original === null) {
+                unset($_SERVER['ANTHROPIC_API_KEY']);
+            } else {
+                $_SERVER['ANTHROPIC_API_KEY'] = $original;
+            }
+        }
+    }
+
     public function test_summarizer_handles_empty_content(): void
     {
         $result = $this->summarizer->summarize('');

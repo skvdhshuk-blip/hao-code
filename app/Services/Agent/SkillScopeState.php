@@ -3,10 +3,8 @@
 namespace HaoCode\Services\Agent;
 
 use HaoCode\Tools\Skill\SkillCapability;
-use HaoCode\Tools\Skill\SkillModelResolver;
 use HaoCode\Tools\Structured\SubmitStructuredResultTool;
 use HaoCode\Tools\ToolResult;
-use HaoCode\Tools\ToolUseContext;
 
 /**
  * Owns the active/base Skill capability and model scope for one run.
@@ -108,7 +106,7 @@ final class SkillScopeState
         return SkillCapability::allows($this->activeAllowedTools, $toolName, $input);
     }
 
-    public function activate(string $toolName, ToolResult $result, ?ToolUseContext $toolContext = null): void
+    public function activate(string $toolName, ToolResult $result): void
     {
         if ($toolName !== 'Skill' || $result->isError || $result->metadata === null) {
             return;
@@ -137,12 +135,7 @@ final class SkillScopeState
 
         $modelOverride = $result->metadata['model_override'] ?? null;
         if ($context !== 'fork' && is_string($modelOverride) && trim($modelOverride) !== '') {
-            $providerType = $toolContext?->runContext?->settings->getProviderType() ?? 'anthropic';
-            try {
-                $this->modelOverride = SkillModelResolver::resolve(trim($modelOverride), $providerType);
-            } catch (\InvalidArgumentException) {
-                // Keep prior override rather than applying an invalid alias.
-            }
+            $this->modelOverride = trim($modelOverride);
         }
 
         if (is_string($context) && in_array($context, ['inline', 'fork'], true)) {

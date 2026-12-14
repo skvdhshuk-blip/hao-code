@@ -2,6 +2,7 @@
 
 namespace HaoCode\Services\Agent;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Services\Agent\Background\BackgroundAgentCapacity;
 use HaoCode\Services\Agent\Background\BackgroundAgentStateMutator;
 
@@ -13,6 +14,8 @@ class BackgroundAgentManager
 {
     use BackgroundAgentCapacity;
     use BackgroundAgentStateMutator;
+
+    public const TERMINAL = ['completed', 'stopped', 'error', 'dead'];
 
     private const RESULT_LIMIT = 100000;
 
@@ -88,7 +91,7 @@ class BackgroundAgentManager
         $token = bin2hex(random_bytes(16));
         $startTime = $this->processStartTime($pid);
         $state = $this->stateStore->mutate($id, function (array $state) use ($pid, $token, $startTime) {
-            if (in_array($state['status'] ?? null, ['completed', 'error', 'dead', 'waiting_for_input'], true)) {
+            if (in_array($state['status'] ?? null, [...self::TERMINAL, 'waiting_for_input'], true)) {
                 return $state;
             }
 
@@ -111,10 +114,21 @@ class BackgroundAgentManager
         return $state;
     }
 
-    public function markRunning(string $id): ?array
+    public function markRunning(string $id, ?int $workerPid = null): ?array
     {
-        return $this->stateStore->mutate($id, function (array $state) {
+        $start = $workerPid !== null ? $this->processStartTime($workerPid) : null;
+
+        return $this->stateStore->mutate($id, function (array $state) use ($workerPid, $start) {
+            if (in_array($state['status'], self::TERMINAL, true)) {
+                return $state;
+            }
+            // The child can reach this point before the parent attaches its PID.
+            if ($workerPid !== null && empty($state['pid'])) {
+                $state['pid'] = $workerPid;
+                $state['process_start_time'] = $start;
+            }
             $state['status'] = 'running';
+            $state['termination_reason'] = null;
             $state['error'] = null;
             $this->clearInterruptState($state);
 
@@ -135,10 +149,31 @@ class BackgroundAgentManager
         });
     }
 
-    public function recordResult(string $id, string $result): ?array
+    /** Hide earlier answers as soon as another instruction has been accepted. */
+    public static function currentResult(array $state): ?string
     {
-        return $this->stateStore->mutate($id, function (array $state) use ($result) {
+        if (in_array($state['status'] ?? null, ['pending', 'running', 'waiting_for_input'], true)
+            || ($state['pending_messages'] ?? 0) > 0
+            || ($state['result_round'] ?? 1) !== ($state['active_round'] ?? 1)) {
+            return null;
+        }
+
+        return $state['last_result'] ?? null;
+    }
+
+    public function recordResult(
+        string $id,
+        string $result,
+        RunTerminationReason $reason = RunTerminationReason::Normal,
+    ): ?array {
+        if (! AgentRunOutcome::succeeded($reason)) {
+            return $this->finish($id, $reason, $result);
+        }
+
+        return $this->stateStore->mutate($id, function (array $state) use ($result, $reason) {
+            $state['termination_reason'] = $reason->value;
             $state['last_result'] = $this->truncate($result, self::RESULT_LIMIT);
+            $state['result_round'] = $state['active_round'] ?? 1;
             $state['status'] = 'idle';
             $state['error'] = null;
             $this->clearInterruptState($state);
@@ -149,12 +184,31 @@ class BackgroundAgentManager
 
     public function markCompleted(string $id, ?string $result = null): ?array
     {
-        return $this->stateStore->mutate($id, function (array $state) use ($result) {
-            $state['status'] = 'completed';
+        return $this->finish($id, RunTerminationReason::Normal, $result);
+    }
+
+    public function finish(
+        string $id,
+        RunTerminationReason $reason,
+        ?string $result = null,
+        bool $onlyIfIdle = false,
+    ): ?array {
+        return $this->stateStore->mutate($id, function (array $state) use ($result, $reason, $onlyIfIdle) {
+            // An instruction accepted just before the idle timeout must still be processed.
+            if ($onlyIfIdle && (($state['pending_messages'] ?? 0) > 0 || ($state['stop_requested'] ?? false))) {
+                return $state;
+            }
+            $state['status'] = match (true) {
+                $reason === RunTerminationReason::Cancelled => 'stopped',
+                AgentRunOutcome::succeeded($reason) => 'completed',
+                default => 'error',
+            };
+            $state['termination_reason'] = $reason->value;
             if ($result !== null) {
                 $state['last_result'] = $this->truncate($result, self::RESULT_LIMIT);
+                $state['result_round'] = $state['active_round'] ?? 1;
             }
-            $state['error'] = null;
+            $state['error'] = $state['status'] === 'error' ? 'Agent stopped: '.$reason->value : null;
             $this->clearInterruptState($state);
             $this->clearProcessState($state);
 
@@ -174,10 +228,20 @@ class BackgroundAgentManager
         });
     }
 
-    public function markDead(string $id, ?string $error = null): ?array
+    public function markDead(string $id, ?string $error = null, ?array $observed = null): ?array
     {
-        return $this->stateStore->mutate($id, function (array $state) use ($error) {
+        $updated = $this->stateStore->mutate($id, function (array $state) use ($error, $observed) {
+            // A worker can finish or the same name can be reused during the liveness check.
+            if (! in_array($state['status'], ['pending', 'running', 'idle'], true)
+                || ($observed !== null && (
+                    ($state['notice_id'] ?? null) !== ($observed['notice_id'] ?? null)
+                    || ($state['pid'] ?? null) !== ($observed['pid'] ?? null)
+                    || ($state['process_token'] ?? null) !== ($observed['process_token'] ?? null)
+                ))) {
+                return $state;
+            }
             $state['status'] = 'dead';
+            $state['termination_reason'] = 'worker_lost';
             if ($error !== null && ($state['error'] ?? null) === null) {
                 $state['error'] = $this->truncate($error, 4000);
             }
@@ -186,6 +250,11 @@ class BackgroundAgentManager
 
             return $state;
         });
+        if (($updated['status'] ?? null) === 'dead') {
+            $this->taskManager?->transition($id, ['pending', 'in_progress'], 'failed', $updated['error']);
+        }
+
+        return $updated;
     }
 
     /** Refresh a process-backed state and persist a terminal dead status. */
@@ -198,62 +267,43 @@ class BackgroundAgentManager
         }
 
         $status = $state['status'] ?? 'unknown';
-        $pid = (int) ($state['pid'] ?? 0);
-        if ($pid <= 0 || ! in_array($status, ['pending', 'running', 'idle'], true)) {
+        if (! in_array($status, ['pending', 'running', 'idle'], true)) {
             return $state;
         }
 
-        $alive = $this->processIsAlive($state);
-        if ($alive === null || $alive) {
+        if ($this->processIsAlive($state) !== false) {
             return $state;
         }
 
-        return $this->markDead($id, 'Background agent process is no longer running.');
+        return $this->markDead($id, 'Background agent process is no longer running.', $state);
     }
 
-    /**
-     * Claim terminal background agents belonging to one owner that were never reported.
-     *
-     * The claim is the delivery record: `completion_notified_at` is written under the
-     * state lock and only agents this call actually stamped are returned, so a result is
-     * announced exactly once even when several loops poll the shared state directory.
-     *
-     * @return list<array<string, mixed>>
-     */
+    /** @return list<array<string,mixed>> */
+    public function pendingCompletionNotices(string $ownerRunId): array
+    {
+        $pending = [];
+        foreach ($this->list() as $state) {
+            if (($state['owner_run_id'] ?? null) !== $ownerRunId || ($state['completion_notified_at'] ?? null) !== null) {
+                continue;
+            }
+            $state = $this->refreshStatus($state['id']);
+            if (in_array($state['status'] ?? '', self::TERMINAL, true)
+                && ($state['owner_run_id'] ?? null) === $ownerRunId
+                && ($state['completion_notified_at'] ?? null) === null) {
+                $pending[] = $state;
+            }
+        }
+
+        return $pending;
+    }
+
+    /** Explicit, synchronous retrieval. Automatic delivery uses peek then acknowledge. */
     public function claimCompletionNotices(string $ownerRunId): array
     {
         $claimed = [];
-        foreach ($this->list() as $state) {
-            $id = $state['id'] ?? null;
-            if (! is_string($id) || $id === '') {
-                continue;
-            }
-            if (($state['owner_run_id'] ?? null) !== $ownerRunId) {
-                continue;
-            }
-            if (! in_array($state['status'] ?? '', ['completed', 'error', 'dead'], true)) {
-                continue;
-            }
-            if (($state['completion_notified_at'] ?? null) !== null) {
-                continue;
-            }
-
-            $won = false;
-            $updated = $this->stateStore->mutate($id, function (array $current) use (&$won) {
-                // Re-check under the lock: another loop may have claimed it since list().
-                if (($current['completion_notified_at'] ?? null) !== null) {
-                    return $current;
-                }
-                if (! in_array($current['status'] ?? '', ['completed', 'error', 'dead'], true)) {
-                    return $current;
-                }
-                $current['completion_notified_at'] = time();
-                $won = true;
-
-                return $current;
-            });
-
-            if ($won && is_array($updated)) {
+        foreach ($this->pendingCompletionNotices($ownerRunId) as $state) {
+            $updated = $this->markCompletionNoticed($state['id'], $state['notice_id'] ?? null);
+            if ($updated !== null) {
                 $claimed[] = $updated;
             }
         }
@@ -261,17 +311,21 @@ class BackgroundAgentManager
         return $claimed;
     }
 
-    /**
-     * Record that a result reached the model by some other route (a TaskGet poll),
-     * so the completion notice does not repeat it.
-     */
-    public function markCompletionNoticed(string $id): ?array
+    public function markCompletionNoticed(string $id, ?string $noticeId = null): ?array
     {
-        return $this->stateStore->mutate($id, static function (array $state) {
-            $state['completion_notified_at'] ??= time();
+        $won = false;
+        $updated = $this->stateStore->mutate($id, static function (array $state) use ($noticeId, &$won) {
+            if (($state['completion_notified_at'] ?? null) === null
+                && in_array($state['status'] ?? '', self::TERMINAL, true)
+                && ($noticeId === null || $noticeId === ($state['notice_id'] ?? null))) {
+                $state['completion_notified_at'] = time();
+                $won = true;
+            }
 
             return $state;
         });
+
+        return $won || $noticeId === null ? $updated : null;
     }
 
     public function terminateProcess(string $id, int $signal = 15, int $waitMilliseconds = 1000): bool

@@ -48,6 +48,7 @@ class SdkE2ETest extends TestCase
     use SdkE2ETestTestStructuredSubmitToolConcern;
     use SdkE2ETestTestImageGateConcern;
     use SdkE2ETestTestCompactionResumeConcern;
+    use SdkE2ETestTestToolLifecycleConcern;
     use SdkE2ETestTestPromptPreviewConcern;
     use SdkE2ETestTestModelCallLedgerConcern;
 

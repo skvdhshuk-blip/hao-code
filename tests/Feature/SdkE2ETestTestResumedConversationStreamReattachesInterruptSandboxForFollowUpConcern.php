@@ -383,6 +383,7 @@ trait SdkE2ETestTestResumedConversationStreamReattachesInterruptSandboxForFollow
             function (array $payload): MockResponse {
                 $this->assertSame('skill-model', $payload['model'] ?? null);
 
+                $this->assertSame(1, substr_count(json_encode($payload['messages']), 'Run the requested shell check.'));
                 return MockAnthropicSse::textResponse('Model-scoped resume completed.');
             },
         ], model: 'parent-model');

@@ -27,7 +27,8 @@ trait BackgroundAgentStateMutator
             return null;
         }
         if (! @posix_kill($pid, 0)) {
-            return false;
+            // ESRCH proves absence. Permission errors do not prove a lost worker.
+            return posix_get_last_error() === 3 ? false : null;
         }
 
         $expectedStart = $state['process_start_time'] ?? null;
@@ -229,9 +230,11 @@ trait BackgroundAgentStateMutator
         $this->processingExitedChildren = true;
         try {
             while (($owned = $this->processReaper->shiftExited()) !== null) {
-                $state = $this->stateStore->mutate($owned['id'], function (array $state): array {
-                    if (in_array($state['status'] ?? null, ['pending', 'running', 'idle'], true)) {
+                $state = $this->stateStore->mutate($owned['id'], function (array $state) use ($owned): array {
+                    if (($state['process_token'] ?? null) === $owned['token']
+                        && in_array($state['status'] ?? null, ['pending', 'running', 'idle'], true)) {
                         $state['status'] = 'dead';
+                        $state['termination_reason'] = 'worker_lost';
                         $state['error'] ??= 'Background agent process exited before recording a terminal state.';
                         $this->clearProcessState($state);
                     }
@@ -239,13 +242,14 @@ trait BackgroundAgentStateMutator
                     return $state;
                 });
                 if (($state['status'] ?? null) === 'dead') {
-                    $this->taskManager?->update(
+                    $this->taskManager?->transition(
                         $owned['id'],
-                        'completed',
+                        ['pending', 'in_progress'],
+                        'failed',
                         (string) ($state['error'] ?? 'Background agent process exited.'),
                     );
                 }
-                if (in_array($state['status'] ?? null, ['completed', 'error', 'dead'], true)) {
+                if (in_array($state['status'] ?? null, self::TERMINAL, true)) {
                     $this->finalizeStoredWorktree($owned['id']);
                 }
             }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HaoCode\Sdk\Internal;
 
+use HaoCode\Contracts\RunTerminationReason;
 use HaoCode\Sdk\HumanInterruptException;
 use HaoCode\Sdk\Message;
 use HaoCode\Services\Agent\AgentLoop;
@@ -20,6 +21,8 @@ final class FiberMessageStream
     private mixed $result = null;
 
     private bool $handlerRegistered = false;
+
+    private ?\Closure $unsubscribeWarning = null;
 
     private bool $released = false;
 
@@ -154,11 +157,13 @@ final class FiberMessageStream
                 \Fiber::getCurrent()?->suspend();
             },
             static function (string $name, mixed $result) use ($queue, $onToolComplete): void {
+                $reason = $result->metadata['terminationReason'] ?? null;
                 $queue->enqueue(Message::toolResult(
                     $name,
                     $result->output,
                     $result->isError,
                     $result instanceof \HaoCode\Tools\ToolResult ? $result->durationMs : null,
+                    is_string($reason) ? RunTerminationReason::tryFrom($reason) : null,
                 ));
                 $onToolComplete?->__invoke($name, $result);
                 \Fiber::getCurrent()?->suspend();
@@ -178,6 +183,12 @@ final class FiberMessageStream
             $queue->enqueue($message);
             \Fiber::getCurrent()?->suspend();
         });
+        $this->unsubscribeWarning = $this->loop->getCostTracker()->subscribeWarning(
+            static function (float $cost, float $threshold) use ($queue): void {
+                $queue->enqueue(Message::budgetWarning($cost, $threshold));
+                \Fiber::getCurrent()?->suspend();
+            },
+        );
         $this->handlerRegistered = true;
     }
 
@@ -187,6 +198,8 @@ final class FiberMessageStream
             return;
         }
         if ($this->handlerRegistered) {
+            ($this->unsubscribeWarning)();
+            $this->unsubscribeWarning = null;
             $this->loop->setAutoDecisionHandler(null);
             $this->handlerRegistered = false;
         }

@@ -20,6 +20,49 @@ final class UsageAccumulator
     /** @var list<array<string, mixed>> */
     private array $modelCalls = [];
 
+    /**
+     * Normalize provider telemetry before it reaches usage totals or budget
+     * accounting. Compatible gateways are external input: malformed usage
+     * must never make totals/costs decrease or invalidate a shared ledger.
+     *
+     * @param array<string, mixed> $usage
+     * @return array{input_tokens: int, context_input_tokens: int, output_tokens: int, cache_creation_input_tokens: int, cache_read_input_tokens: int}
+     */
+    public static function normalize(array $usage): array
+    {
+        $input = self::nonNegativeUsageCount($usage['input_tokens'] ?? null) ?? 0;
+        $contextInput = self::nonNegativeUsageCount($usage['context_input_tokens'] ?? null) ?? $input;
+
+        return [
+            'input_tokens' => $input,
+            'context_input_tokens' => $contextInput,
+            'output_tokens' => self::nonNegativeUsageCount($usage['output_tokens'] ?? null) ?? 0,
+            'cache_creation_input_tokens' => self::nonNegativeUsageCount(
+                $usage['cache_creation_input_tokens'] ?? null,
+            ) ?? 0,
+            'cache_read_input_tokens' => self::nonNegativeUsageCount(
+                $usage['cache_read_input_tokens'] ?? null,
+            ) ?? 0,
+        ];
+    }
+
+    private static function nonNegativeUsageCount(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value >= 0 ? $value : null;
+        }
+        if (is_float($value)) {
+            return is_finite($value) && $value >= 0 ? (int) $value : null;
+        }
+        if (is_string($value) && is_numeric($value)) {
+            $number = (float) $value;
+
+            return is_finite($number) && $number >= 0 ? (int) $number : null;
+        }
+
+        return null;
+    }
+
     public function add(
         int $inputTokens,
         int $outputTokens,

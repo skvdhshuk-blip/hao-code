@@ -47,12 +47,12 @@ DESC;
                 ],
                 'line' => [
                     'type' => 'integer',
-                    'minimum' => 0,
+                    'minimum' => 1,
                     'description' => 'Line number (1-based)',
                 ],
                 'character' => [
                     'type' => 'integer',
-                    'minimum' => 0,
+                    'minimum' => 1,
                     'description' => 'Character offset (1-based)',
                 ],
                 'query' => [
@@ -72,22 +72,26 @@ DESC;
         $character = ($input['character'] ?? 1) - 1; // Convert to 0-based
 
         $language = LspClient::detectLanguage($filePath);
-        $server = LspClient::getServer($language);
+        try {
+            $server = LspClient::getServer($language, $context->workingDirectory);
 
-        if ($server === null) {
-            return ToolResult::error("No LSP server available for language: {$language}. Install a language server for {$language} support.");
+            if ($server === null) {
+                return ToolResult::error("No LSP server available for language: {$language}. Install a language server for {$language} support.");
+            }
+
+            $result = match ($operation) {
+                'goToDefinition' => $server->goToDefinition($filePath, $line, $character),
+                'findReferences' => $server->findReferences($filePath, $line, $character),
+                'hover' => $server->hover($filePath, $line, $character),
+                'documentSymbol' => $server->documentSymbol($filePath),
+                'workspaceSymbol' => $server->workspaceSymbol($input['query'] ?? ''),
+                default => throw new \RuntimeException("Unsupported LSP operation: {$operation}"),
+            };
+        } catch (\RuntimeException $error) {
+            return ToolResult::error("LSP {$operation} failed: ".$error->getMessage());
         }
 
-        $result = match ($operation) {
-            'goToDefinition' => $server->goToDefinition($filePath, $line, $character),
-            'findReferences' => $server->findReferences($filePath, $line, $character),
-            'hover' => $server->hover($filePath, $line, $character),
-            'documentSymbol' => $server->documentSymbol($filePath),
-            'workspaceSymbol' => $server->workspaceSymbol($input['query'] ?? ''),
-            default => null,
-        };
-
-        if ($result === null) {
+        if ($result === null || $result === []) {
             return ToolResult::success("No results from LSP for operation: {$operation}");
         }
 

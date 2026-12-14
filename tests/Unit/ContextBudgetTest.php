@@ -20,6 +20,18 @@ class ContextBudgetTest extends TestCase
         $this->assertSame(1, ContextBudget::safeInputLimit(200000, 300000));
     }
 
+    public function test_estimate_counts_multibyte_text_and_image_blocks_separately(): void
+    {
+        $estimate = fn ($content) => ContextBudget::estimateTokens([], [['role' => 'user', 'content' => $content]], []);
+        $this->assertGreaterThanOrEqual(1000, $estimate(str_repeat('中', 1000)));
+        $this->assertLessThan(300, $estimate(str_repeat('a', 1000)));
+
+        $image = ['type' => 'image', 'source' => ['type' => 'base64', 'data' => str_repeat('A', 80000)]];
+        $this->assertLessThan(5000, $estimate([$image]));
+        $this->assertGreaterThan($estimate([$image]), $estimate([$image, $image]));
+        $this->assertGreaterThan(19000, $estimate(str_repeat('A', 80000)));
+    }
+
     public function test_fragment_truncation_has_one_shared_observable_marker(): void
     {
         $this->assertSame('short', ContextBudget::truncateFragment('short', 5));

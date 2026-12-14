@@ -199,11 +199,7 @@ DESC;
 
             $invocationResult = (new AgentInvocation($prompt))->invoke($subLoop);
 
-            return ToolResult::success($invocationResult->text, [
-                'inputTokens' => $invocationResult->localUsage['inputTokens'],
-                'outputTokens' => $invocationResult->localUsage['outputTokens'],
-                'cost' => $invocationResult->localCost,
-            ]);
+            return $invocationResult->toToolResult();
         } catch (\HaoCode\Sdk\HumanInterruptException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -283,7 +279,7 @@ DESC;
                 $waitingForInput = true;
             } catch (\Throwable $e) {
                 $this->backgroundAgents()->markError($taskId, $e->getMessage());
-                $this->tasks()->update($taskId, 'completed', 'Background agent error: ' . $e->getMessage());
+                $this->tasks()->update($taskId, 'failed', 'Background agent error: ' . $e->getMessage());
             } finally {
                 if (! $waitingForInput && $worktreePath !== null && $worktreeBranch !== null) {
                     $this->finalizeBackgroundWorktree($taskId);
@@ -345,6 +341,7 @@ DESC;
                         subject: $subject,
                         activeForm: 'Running background agent',
                         description: $prompt,
+                        ownerSessionId: $ownerRunId,
                     );
                 } catch (\Throwable $e) {
                     $this->backgroundAgents()->delete($taskId);

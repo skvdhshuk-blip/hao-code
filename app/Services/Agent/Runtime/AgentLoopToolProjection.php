@@ -3,6 +3,7 @@
 namespace HaoCode\Services\Agent\Runtime;
 
 use HaoCode\Services\Agent\AgentRunContext;
+use HaoCode\Services\Agent\ContextBudget;
 use HaoCode\Services\Agent\ToolOrchestrator;
 
 use HaoCode\Contracts\DeferredToolInterface;
@@ -22,7 +23,7 @@ final class AgentLoopToolProjection
         private readonly ToolOrchestrator $orchestrator,
         private readonly ?AgentRunContext $runContext,
         private readonly RevealedTools $revealed,
-        private readonly bool $forceNoTools = false,
+        private readonly int $inputLimit = ContextBudget::MAX_ESTIMATED_INPUT_TOKENS,
     ) {}
 
     /** @return list<string> */
@@ -119,16 +120,25 @@ final class AgentLoopToolProjection
         if (! $this->registry->has('ToolSearch')) {
             return false;
         }
-        $deferred = 0;
-        foreach ($this->registry->getAllTools() as $tool) {
+        $deferred = [];
+        foreach ($this->registry->getAllTools() as $name => $tool) {
             if ($tool instanceof DeferredToolInterface) {
-                $deferred++;
+                $deferred[$name] = true;
+                if (count($deferred) >= 8) {
+                    return true;
+                }
             }
         }
+        if ($deferred === []) {
+            return false;
+        }
 
-        // A handful of MCP tools is cheaper to advertise than to make the
-        // model discover; defer only when the catalog is large enough to pay
-        // for the extra ToolSearch round trip.
-        return $deferred >= 8;
+        // A few large schemas can still crowd out the user's input on small models.
+        $specs = array_filter(
+            $this->registry->toApiTools(),
+            static fn (array $spec): bool => isset($deferred[$spec['name']]),
+        );
+
+        return ContextBudget::estimateTokens([], [], array_values($specs)) > $this->inputLimit * 0.1;
     }
 }

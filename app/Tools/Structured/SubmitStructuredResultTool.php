@@ -51,7 +51,7 @@ final class SubmitStructuredResultTool extends BaseTool
 
     public function inputSchema(): ToolInputSchema
     {
-        return ToolInputSchema::make($this->apiSchema());
+        return new ToolInputSchema($this->apiSchema(), decodedObject: true);
     }
 
     /**
@@ -94,7 +94,7 @@ final class SubmitStructuredResultTool extends BaseTool
             );
         }
 
-        $json = json_encode($answer, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = json_encode($this->wrapsRootArray ? $answer : (object) $answer, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (! is_string($json)) {
             return ToolResult::error('Structured answer could not be encoded as JSON.');
         }

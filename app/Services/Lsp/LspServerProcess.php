@@ -18,6 +18,7 @@ class LspServerProcess
     private $output = null;
     private $error = null;
     private int $pid = 0;
+    private int $ownerPid = 0;
     private int $requestId = 0;
     private bool $initialized = false;
     private string $stdoutBuffer = '';
@@ -27,6 +28,12 @@ class LspServerProcess
     public function __construct(
         private readonly array $command,
     ) {}
+
+    public function isRunning(): bool
+    {
+        return $this->ownerPid === getmypid() && is_resource($this->process)
+            && (proc_get_status($this->process)['running'] ?? false);
+    }
 
     public function initialize(string $rootPath): bool
     {
@@ -42,6 +49,7 @@ class LspServerProcess
             return false;
         }
 
+        $this->ownerPid = getmypid();
         $this->input = $pipes[0];
         $this->output = $pipes[1];
         $this->error = $pipes[2];
@@ -118,7 +126,7 @@ class LspServerProcess
     private function sendRequest(string $method, array|object $params): mixed
     {
         if ($this->input === null || $this->output === null) {
-            return null;
+            throw new \RuntimeException('LSP server is disconnected.');
         }
 
         $id = ++$this->requestId;
@@ -130,7 +138,8 @@ class LspServerProcess
         ], JSON_UNESCAPED_SLASHES);
 
         $this->writeMessage($message);
-        return $this->readResponse($id);
+
+        return $this->readResponse($id, $method === 'shutdown' ? 0.25 : self::REQUEST_TIMEOUT_SECONDS);
     }
 
     private function sendNotification(string $method, array|object $params): void
@@ -156,9 +165,9 @@ class LspServerProcess
         $deadline = microtime(true) + self::REQUEST_TIMEOUT_SECONDS;
 
         while ($offset < strlen($payload) && microtime(true) < $deadline) {
-            $written = fwrite($this->input, substr($payload, $offset));
+            $written = @fwrite($this->input, substr($payload, $offset));
             if ($written === false) {
-                return;
+                throw new \RuntimeException('Failed to write to the LSP server.');
             }
             if ($written > 0) {
                 $offset += $written;
@@ -178,6 +187,9 @@ class LspServerProcess
             $this->drainReadyStreams($read);
         }
 
+        if ($offset < strlen($payload)) {
+            throw new \RuntimeException('Writing the LSP request timed out.');
+        }
         fflush($this->input);
     }
 
@@ -199,7 +211,7 @@ class LspServerProcess
                 $read[] = $this->error;
             }
             if ($read === []) {
-                return null;
+                throw new \RuntimeException('LSP response stream closed.');
             }
 
             $write = null;
@@ -209,7 +221,7 @@ class LspServerProcess
             $microseconds = $remainingUs % 1_000_000;
             $ready = @stream_select($read, $write, $except, $seconds, $microseconds);
             if ($ready === false) {
-                return null;
+                throw new \RuntimeException('Could not read the LSP response.');
             }
             if ($ready > 0) {
                 $this->drainReadyStreams($read);
@@ -218,12 +230,12 @@ class LspServerProcess
             if (is_resource($this->process)) {
                 $status = proc_get_status($this->process);
                 if (! ($status['running'] ?? false) && $this->stdoutBuffer === '') {
-                    return null;
+                    throw new \RuntimeException('LSP server exited before replying.');
                 }
             }
         }
 
-        return null;
+        throw new \RuntimeException('LSP request timed out.');
     }
 
     /**
@@ -246,7 +258,7 @@ class LspServerProcess
             $length = (int) $m[1];
             if ($length < 0 || $length > self::MAX_BUFFER_BYTES) {
                 $this->stdoutBuffer = '';
-                return ['matched' => false, 'result' => null];
+                throw new \RuntimeException('Invalid LSP response length.');
             }
             $bodyStart = $headerEnd + 4;
             if (strlen($this->stdoutBuffer) < $bodyStart + $length) {
@@ -256,12 +268,22 @@ class LspServerProcess
             $body = substr($this->stdoutBuffer, $bodyStart, $length);
             $this->stdoutBuffer = substr($this->stdoutBuffer, $bodyStart + $length);
             $data = json_decode($body, true);
-            if (! is_array($data) || isset($data['method'])) {
+            if (! is_array($data)) {
+                throw new \RuntimeException('Invalid JSON from LSP server.');
+            }
+            if (isset($data['method']) || ($data['id'] ?? null) !== $expectedId) {
                 continue;
             }
-            if (($data['id'] ?? null) === $expectedId) {
-                return ['matched' => true, 'result' => $data['result'] ?? null];
+            if (isset($data['error'])) {
+                $code = (int) ($data['error']['code'] ?? 0);
+                $message = (string) ($data['error']['message'] ?? 'unknown server error');
+                throw new \RuntimeException("LSP error {$code}: {$message}");
             }
+            if (! array_key_exists('result', $data) || ($data['result'] !== null && ! is_array($data['result']))) {
+                throw new \RuntimeException('Missing or invalid LSP result.');
+            }
+
+            return ['matched' => true, 'result' => $data['result']];
         }
     }
 
@@ -276,7 +298,8 @@ class LspServerProcess
             if ($stream === $this->output) {
                 $this->stdoutBuffer .= $chunk;
                 if (strlen($this->stdoutBuffer) > self::MAX_BUFFER_BYTES) {
-                    $this->stdoutBuffer = substr($this->stdoutBuffer, -self::MAX_BUFFER_BYTES);
+                    $this->stdoutBuffer = '';
+                    throw new \RuntimeException('LSP response exceeds the buffer limit.');
                 }
             } elseif ($stream === $this->error) {
                 $this->stderrTail .= $chunk;
@@ -289,11 +312,19 @@ class LspServerProcess
 
     public function shutdown(): void
     {
-        if ($this->input !== null && $this->initialized) {
-            $this->sendRequest('shutdown', (object) []);
-            $this->sendNotification('exit', (object) []);
-            $this->initialized = false;
+        // A forked tool may inherit the parent's descriptors. Never shut down its server.
+        if ($this->ownerPid !== getmypid()) {
+            return;
         }
+        if ($this->initialized && $this->isRunning()) {
+            try {
+                $this->sendRequest('shutdown', (object) []);
+                $this->sendNotification('exit', (object) []);
+            } catch (\RuntimeException) {
+                // Continue closing the pipes even when the server is unresponsive.
+            }
+        }
+        $this->initialized = false;
         if ($this->input !== null) {
             fclose($this->input);
         }
@@ -304,7 +335,9 @@ class LspServerProcess
             fclose($this->error);
         }
         if (is_resource($this->process)) {
-            ProcessSupervisor::terminateTree($this->pid);
+            if ($this->isRunning()) {
+                ProcessSupervisor::terminateTree($this->pid);
+            }
             proc_close($this->process);
         }
         $this->input = null;

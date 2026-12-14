@@ -118,10 +118,11 @@ final class AgentRunContextFactory
         // ends the run instead of quietly granting itself write access.
         $interruptOn = $config->interruptOn;
         $planExitMode = 'return';
-        $startsInPlanMode = $config->permissionMode === 'plan';
-        if ($startsInPlanMode && $config->planExitPolicy === 'auto') {
+        $filter = $config->toolFilter();
+        $canPlan = $config->permissionMode === 'plan' || $filter === null || $filter('EnterPlanMode');
+        if ($canPlan && $config->planExitPolicy === 'auto') {
             $planExitMode = 'auto';
-        } elseif ($startsInPlanMode
+        } elseif ($canPlan
             && ! $config->ephemeral
             && ($interruptOn['ExitPlanMode'] ?? null) !== false
         ) {
@@ -240,7 +241,8 @@ final class AgentRunContextFactory
         return $context;
     }
 
-    private static function stricterPermissionMode(string $parent, string $child): string
+    /** @internal */
+    public static function stricterPermissionMode(string $parent, string $child): string
     {
         $rank = [
             'plan' => 0,

@@ -16,6 +16,15 @@ final class AgentRunOutcome
         public readonly RunTerminationReason $terminationReason,
     ) {}
 
+    public static function succeeded(RunTerminationReason $reason): bool
+    {
+        return in_array($reason, [
+            RunTerminationReason::Normal,
+            RunTerminationReason::PlanReady,
+            RunTerminationReason::StructuredResult,
+        ], true);
+    }
+
     public static function normal(string $text): self
     {
         return new self($text, RunStatus::Completed, RunTerminationReason::Normal);

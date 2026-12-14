@@ -21,6 +21,16 @@ final class AgentAsTool extends SdkTool
         private readonly Agent $agent,
     ) {}
 
+    /** @internal Rebind the child verification policy when a tool resumes. */
+    public function goalSettings(): array
+    {
+        return [
+            'goal' => $this->agent->goal,
+            'goalVerifier' => $this->agent->goalVerifier,
+            'goalReminder' => $this->agent->goalReminder,
+        ];
+    }
+
     public function name(): string
     {
         return $this->toolName;
@@ -103,10 +113,7 @@ final class AgentAsTool extends SdkTool
 
             $result = (new AgentInvocation($task))->invoke($loop);
 
-            return ToolResult::success($result->text, [
-                'inputTokens' => $result->localUsage['inputTokens'],
-                'outputTokens' => $result->localUsage['outputTokens'],
-                'cost' => $result->localCost,
+            return $result->toToolResult([
                 'sessionId' => $this->agent->ephemeral ? null : $result->sessionId,
             ]);
         } catch (HumanInterruptException $e) {

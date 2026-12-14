@@ -132,8 +132,8 @@ class TeamCreateToolTest extends TestCase
             1,
         );
 
-        $this->assertSame('completed', $agents->get('reviewers_reader')['status']);
-        $this->assertSame('completed', $tasks->get('reviewers_reader')->status);
+        $this->assertSame('stopped', $agents->get('reviewers_reader')['status']);
+        $this->assertSame('stopped', $tasks->get('reviewers_reader')->status);
     }
 
     private function removeDirectory(string $directory): void

@@ -27,8 +27,11 @@ final class TurnInjectionQueue
     /** @var list<string> Text that also belongs in the durable transcript. */
     private array $persistent = [];
 
-    /** @var list<\Closure(int, string): ?string> */
+    /** @var list<\Closure(int, string, self): ?string> */
     private array $producers = [];
+
+    /** @var array<string, array{string, \Closure}> Receipts for the next model request. */
+    private array $deliveries = [];
 
     /** @var array{reason: string, text: string}|null */
     private ?array $termination = null;
@@ -51,27 +54,84 @@ final class TurnInjectionQueue
         }
     }
 
-    /** Take the persistent text queued for this boundary. */
+    public function persistentText(): ?string
+    {
+        return $this->persistent === [] ? null : implode("\n\n", $this->persistent);
+    }
+
     public function drainPersistent(): ?string
     {
-        if ($this->persistent === []) {
-            return null;
-        }
-        $text = implode("\n\n", $this->persistent);
+        $text = $this->persistentText();
         $this->persistent = [];
 
         return $text;
     }
 
+    /** @return array{?string, ?string} Model text and the portion to persist. */
+    public function drainForTools(int $turn, string $sessionId): array
+    {
+        $text = $this->drain($turn, $sessionId);
+        $persistent = $this->drainPersistent();
+        if ($persistent !== null) {
+            $text = $text === null ? $persistent : $text."\n\n".$persistent;
+        }
+
+        return [$text, $persistent];
+    }
+
     /**
      * Register a producer consulted at every turn boundary.
      *
-     * @param  callable(int, string): ?string  $producer  Receives the completed turn number
-     *                                                    (0 at run start) and the session id.
+     * @param  callable(int, string, self): ?string  $producer  Receives the completed turn number,
+     *                                                            session id and delivery queue.
      */
     public function addProducer(callable $producer): void
     {
         $this->producers[] = \Closure::fromCallable($producer);
+    }
+
+    /** A queued or compacted-away message is not proof of delivery. */
+    public function trackDelivery(string $id, string $text, callable $acknowledge): bool
+    {
+        if (isset($this->deliveries[$id])) {
+            return false;
+        }
+        $this->deliveries[$id] = [$text, \Closure::fromCallable($acknowledge)];
+
+        return true;
+    }
+
+    public function acknowledge(array $messages): void
+    {
+        if ($this->deliveries === []) {
+            return;
+        }
+        $pending = $this->deliveries;
+        $this->deliveries = [];
+        foreach (array_reverse($messages) as $message) {
+            if (($message['role'] ?? null) !== 'user') {
+                continue;
+            }
+            foreach ((array) ($message['content'] ?? []) as $block) {
+                $text = is_string($block) ? $block : ($block['text'] ?? $block['content'] ?? null);
+                if (! is_string($text)) {
+                    continue;
+                }
+                foreach ($pending as $id => [$needle, $acknowledge]) {
+                    if (str_contains($text, $needle)) {
+                        unset($pending[$id]);
+                        try {
+                            $acknowledge();
+                        } catch (\Throwable) {
+                            // Leave the source pending for a retry at a later boundary.
+                        }
+                    }
+                }
+                if ($pending === []) {
+                    return;
+                }
+            }
+        }
     }
 
     public function hasPending(): bool
@@ -91,7 +151,7 @@ final class TurnInjectionQueue
         $parts = $this->pending;
         $this->pending = [];
         foreach ($this->producers as $producer) {
-            $produced = $producer($completedTurn, $sessionId);
+            $produced = $producer($completedTurn, $sessionId, $this);
             if (is_string($produced) && trim($produced) !== '') {
                 $parts[] = trim($produced);
             }

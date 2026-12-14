@@ -12,6 +12,7 @@ namespace HaoCode\Contracts;
 enum RunTerminationReason: string
 {
     case Normal = 'normal';
+    case GoalUnmet = 'goal_unmet';
     case Cancelled = 'cancelled';
     case BudgetExhausted = 'budget_exhausted';
     case TurnLimit = 'turn_limit';

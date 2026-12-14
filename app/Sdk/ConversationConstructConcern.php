@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Services\Agent\AgentInvocationResult;
 use HaoCode\Services\Agent\AgentLoop;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\AgentInvocation;
@@ -48,7 +49,7 @@ trait ConversationConstructConcern
     }
 
     /**
-     * Structured JSON correction: same conversation, but no tools are advertised.
+     * Structured JSON correction allows only submission of the revised answer.
      *
      * @internal
      */
@@ -239,7 +240,7 @@ trait ConversationConstructConcern
 
             return new QueryResult(
                 text: $outcome->text,
-                usage: self::extractUsage($this->loop),
+                usage: AgentInvocationResult::usageFor($this->loop),
                 cost: $this->loop->getEstimatedCost(),
                 sessionId: $this->loop->getSessionManager()->getSessionId(),
                 turnsUsed: $this->loop->getLastRunTurns(),
