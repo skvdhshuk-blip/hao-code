@@ -168,10 +168,20 @@ class ToolResult
      */
     public function toApiFormat(string $toolUseId): array
     {
+        // Shell output can contain arbitrary bytes or end mid-character at a capture limit.
+        // Substitute only in the model transcript, preserving the raw output for callers.
+        $content = $this->output;
+        if (preg_match('//u', $content) !== 1) {
+            $content = json_decode(
+                json_encode($content, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
+                flags: JSON_THROW_ON_ERROR,
+            );
+        }
+
         return [
             'type' => 'tool_result',
             'tool_use_id' => $toolUseId,
-            'content' => $this->output,
+            'content' => $content,
             'is_error' => $this->isError,
         ];
     }

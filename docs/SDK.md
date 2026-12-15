@@ -668,7 +668,9 @@ the value to `-1` to keep every image, or `0` to replace all of them.
 
 The local input estimate counts roughly four ASCII characters or one non-ASCII
 character per token. Each retained image reserves 2,048 tokens, including
-images in tool results. Billing uses provider-reported usage.
+images in tool results. Billing uses provider-reported usage. If the SDK cannot
+encode the model input as JSON, it reports the encoding error and skips
+budget-based compaction.
 
 ### Agent Behavior
 
@@ -1311,6 +1313,12 @@ APIs with a short-lived sandbox and no model calls.
 | `onToolStart` | `?callable` | `fn(string $toolName, array $input): void` — tool began |
 | `onToolComplete` | `?callable` | `fn(string $toolName, ToolResult $result): void` — tool finished |
 | `onTurnStart` | `?callable` | `fn(int $turnNumber): void` — new agent turn |
+
+`onToolComplete` can receive raw bytes in `$result->output`. For example, a
+shell command can produce non-UTF-8 text or end partway through a character.
+When building the model transcript, the SDK replaces malformed sequences
+with `�` (U+FFFD) and preserves the tool's success or error status. Use
+`JSON_INVALID_UTF8_SUBSTITUTE` when logging raw output as JSON in a callback.
 
 ### Advanced
 

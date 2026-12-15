@@ -55,6 +55,18 @@ class ToolResultTest extends TestCase
         $this->assertTrue($api['is_error']);
     }
 
+    public function test_tool_output_with_invalid_bytes_is_safe_for_the_next_model_request(): void
+    {
+        $raw = "前\xff后\xe4\xb8";
+        foreach ([ToolResult::success($raw), ToolResult::error($raw)] as $result) {
+            $block = $result->toApiFormat('toolu_bytes');
+
+            $this->assertSame("前\u{FFFD}后\u{FFFD}", $block['content']);
+            $this->assertSame($result->isError, $block['is_error']);
+            $this->assertSame($raw, $result->output);
+        }
+    }
+
     public function test_terminal_outcome_distinguishes_completed_failed_and_aborted(): void
     {
         $this->assertSame(ToolOutcome::Completed, ToolResult::success('ok')->outcome());

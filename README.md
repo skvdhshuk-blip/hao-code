@@ -1130,6 +1130,10 @@ not a substitute for a responsibility boundary.
 
 Published versions are identified by Git tags and Packagist.
 
+- `v2.2.1` — Keeps tool calls with invalid UTF-8 output from triggering
+  unnecessary history compaction or a false context limit error. See
+  [tool output handling](docs/SDK.md#callbacks).
+
 - `v2.2.0` — Adds the [official DeepSeek preset](#official-deepseek) with Flash image
   input, Pro, multi-turn reasoning and separate credentials.
 

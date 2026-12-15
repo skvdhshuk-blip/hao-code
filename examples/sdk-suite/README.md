@@ -47,6 +47,11 @@ All demos print `[skip]` to stderr and exit 0 when required env is absent.
 
 ## Running
 
+If you adapt Demo 05 to wrap a command, return UTF-8 text from `handle()`.
+For binary output, encode the bytes explicitly if the model needs them intact.
+The SDK [replaces invalid UTF-8 sequences](../../docs/SDK.md#callbacks) in tool
+results sent to the model.
+
 Demo 18 creates a live Floo sandbox and can consume credits when a Floo key is set.
 
 ```bash

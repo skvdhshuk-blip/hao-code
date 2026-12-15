@@ -32,6 +32,14 @@ class ContextBudgetTest extends TestCase
         $this->assertGreaterThan(19000, $estimate(str_repeat('A', 80000)));
     }
 
+    public function test_unencodable_model_input_reports_a_json_error_instead_of_a_token_count(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Cannot encode model input as JSON');
+
+        ContextBudget::estimateTokens([], [], [['minimum' => INF]]);
+    }
+
     public function test_fragment_truncation_has_one_shared_observable_marker(): void
     {
         $this->assertSame('short', ContextBudget::truncateFragment('short', 5));

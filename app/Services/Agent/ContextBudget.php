@@ -38,8 +38,8 @@ final class ContextBudget
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
         );
 
-        if (! is_string($json)) {
-            return PHP_INT_MAX;
+        if ($json === false) {
+            throw new \RuntimeException('Cannot encode model input as JSON: '.json_last_error_msg());
         }
 
         return self::estimateTextTokens($json) + $images * self::IMAGE_RESERVE;
