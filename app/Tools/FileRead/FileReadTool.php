@@ -19,4 +19,5 @@ class FileReadTool extends BaseTool
     private const PDF_TIMEOUT_SECONDS = 10.0;
     private const MAX_NOTEBOOK_BYTES = 8_388_608; // 8 MiB JSON input cap
     private const MAX_NOTEBOOK_OUTPUT_BYTES = 100_000;
+    private const MAX_IMAGE_BYTES = 5_242_880; // 5 MiB raster image cap
 }

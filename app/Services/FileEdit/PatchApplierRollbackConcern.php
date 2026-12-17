@@ -316,7 +316,7 @@ trait PatchApplierRollbackConcern
      * Vuln 1: Resolve path, enforce workingDirectory boundary via realpath.
      * Prevents path traversal (../../etc/passwd) and absolute path escapes.
      */
-    private function resolve(string $path, string $base): string
+    private function resolve(string $path, string $base, bool $enforceBoundary = true): string
     {
         // Build candidate path
         if (str_starts_with($path, '/')) {
@@ -338,8 +338,8 @@ trait PatchApplierRollbackConcern
 
         $resolved = $resolvedDir.'/'.$file;
 
-        // Enforce boundary: resolved path must be inside workingDirectory
-        if (! str_starts_with($resolved.'/', $base.'/')) {
+        // Enforce boundary when requested (e.g. sandboxed runs or direct callers)
+        if ($enforceBoundary && ! str_starts_with($resolved.'/', $base.'/')) {
             throw new \RuntimeException(
                 "Path traversal detected: '{$path}' resolves outside working directory."
             );

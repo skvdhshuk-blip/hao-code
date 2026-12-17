@@ -302,8 +302,11 @@ DESC;
             );
         }
 
+        $cwdChanged = false;
         if ($capturedWorkingDirectory !== null && is_dir($capturedWorkingDirectory)) {
             self::$sessionWorkingDirectories[$context->sessionId] = $capturedWorkingDirectory;
+            $cwdChanged = $capturedWorkingDirectory !== (realpath($cwd) ?: $cwd)
+                && $capturedWorkingDirectory !== $cwd;
         }
 
         $output = '';
@@ -319,6 +322,9 @@ DESC;
 
         if (empty($output)) {
             $output = '(no output)';
+        }
+        if ($cwdChanged && $capturedWorkingDirectory !== null) {
+            $output .= "\n[cwd: {$capturedWorkingDirectory}]";
         }
 
         if ($drainFailed) {

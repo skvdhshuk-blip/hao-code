@@ -28,10 +28,11 @@ Usage:
 - By default, it reads up to 2000 lines starting from the beginning of the file.
 - You can optionally specify a line offset and limit.
 - Results are returned with line numbers starting at 1.
-- This tool reads text files and Jupyter notebooks, and extracts PDF text when
-  the host has pdftotext available.
-- Tool-result image/document content blocks are not supported. Image files and
-  PDFs without extractable text return an explicit error instead of base64 text.
+- This tool reads text files, Jupyter notebooks, supported raster images
+  (PNG, JPEG, GIF, WebP up to 5 MiB when the active model supports images), and
+  extracts PDF text when the host has pdftotext available.
+- PDFs without extractable text and unsupported image formats return an explicit
+  error instead of raw binary text.
 - If the file does not exist, an error will be returned.
 DESC;
     }
@@ -92,9 +93,11 @@ DESC;
             is_string($mimeType) ? $mimeType : null,
         );
         if ($contentType === 'image') {
-            return ToolResult::error(
-                "Read does not support model-visible image content blocks for {$filePath}. "
-                .'Pass the image through the SDK image input API instead.',
+            return $this->readImage(
+                $filePath,
+                is_string($prefix) ? $prefix : '',
+                is_string($mimeType) ? $mimeType : null,
+                $context,
             );
         }
 
@@ -456,6 +459,96 @@ DESC;
         }
 
         return ToolResult::success($output, ['outputLimited' => $outputLimited]);
+    }
+
+    private function readImage(string $filePath, string $prefix, ?string $mimeType, ToolUseContext $context): ToolResult
+    {
+        if ($context->runContext?->settings->supportsImages() === false) {
+            $model = $context->runContext->settings->getModel();
+
+            return ToolResult::error(
+                "The active model ({$model}) does not support image inputs; cannot view {$filePath}.",
+            );
+        }
+
+        $mediaType = $this->detectSupportedImageMediaType($filePath, $prefix, $mimeType);
+        if ($mediaType === null) {
+            return ToolResult::error(
+                "Unsupported image format for {$filePath}. Supported formats for Read are PNG, JPEG, GIF, and WebP.",
+            );
+        }
+
+        $size = @filesize($filePath);
+        if ($size !== false && $size > self::MAX_IMAGE_BYTES) {
+            return ToolResult::error(
+                'Image too large: '.round($size / 1024 / 1024, 1).' MB '
+                .'(max '.round(self::MAX_IMAGE_BYTES / 1024 / 1024, 1).' MB).',
+            );
+        }
+
+        $handle = @fopen($filePath, 'rb');
+        if (! is_resource($handle)) {
+            return ToolResult::error("Failed to read image file: {$filePath}");
+        }
+        $raw = @stream_get_contents($handle, self::MAX_IMAGE_BYTES + 1);
+        fclose($handle);
+        if (! is_string($raw) || $raw === '') {
+            return ToolResult::error("Failed to read image file: {$filePath}");
+        }
+        $bytes = strlen($raw);
+        if ($bytes > self::MAX_IMAGE_BYTES) {
+            return ToolResult::error(
+                'Image too large: exceeds '.round(self::MAX_IMAGE_BYTES / 1024 / 1024, 1).' MB '
+                .'(max '.round(self::MAX_IMAGE_BYTES / 1024 / 1024, 1).' MB).',
+            );
+        }
+
+        $summary = "Image file: {$filePath} ({$mediaType}, {$bytes} bytes)";
+
+        return ToolResult::success(
+            $summary,
+            ['mediaType' => $mediaType, 'bytes' => $bytes],
+            contentBlocks: [
+                ['type' => 'text', 'text' => $summary],
+                [
+                    'type' => 'image',
+                    'source' => [
+                        'type' => 'base64',
+                        'media_type' => $mediaType,
+                        'data' => base64_encode($raw),
+                    ],
+                ],
+            ],
+        );
+    }
+
+    private function detectSupportedImageMediaType(string $filePath, string $prefix, ?string $mimeType): ?string
+    {
+        $supported = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+        $normalized = strtolower(trim((string) $mimeType));
+        if (in_array($normalized, $supported, true)) {
+            return $normalized;
+        }
+        if (str_starts_with($prefix, "\x89PNG\r\n\x1A\n")) {
+            return 'image/png';
+        }
+        if (str_starts_with($prefix, "\xFF\xD8\xFF")) {
+            return 'image/jpeg';
+        }
+        if (str_starts_with($prefix, 'GIF87a') || str_starts_with($prefix, 'GIF89a')) {
+            return 'image/gif';
+        }
+        if (str_starts_with($prefix, 'RIFF') && substr($prefix, 8, 4) === 'WEBP') {
+            return 'image/webp';
+        }
+
+        return match (strtolower(pathinfo($filePath, PATHINFO_EXTENSION))) {
+            'png' => 'image/png',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            default => null,
+        };
     }
 
     private function findExecutable(string $name): ?string

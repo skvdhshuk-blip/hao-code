@@ -112,6 +112,54 @@ trait ToolUseContextConstructConcern
     }
 
     /**
+     * Record a revision written by the agent itself so subsequent edits in the
+     * same tool batch observe the new on-disk revision without promoting
+     * unrelated pending Read receipts.
+     *
+     * When $editedRange is supplied on a previously partial receipt, line
+     * coverage is shifted to match the edit while keeping unread lines gated.
+     *
+     * @param array{start: int, end: int, lineDelta: int}|null $editedRange
+     */
+    public function recordFileWrite(
+        string $filePath,
+        ?string $content = null,
+        ?FileRevision $revision = null,
+        ?array $editedRange = null,
+    ): void {
+        $revision ??= $content !== null
+            ? FileRevision::fromRead($filePath, $content, true)
+            : FileRevision::capture($filePath, true);
+        if ($revision === null) {
+            return;
+        }
+
+        $key = $revision->canonicalPath;
+        $receipt = $revision->toArray();
+        $receipt['complete'] = true;
+
+        $previous = $this->readFileState[$key] ?? null;
+        if ($editedRange !== null && is_array($previous) && ($previous['complete'] ?? false) !== true) {
+            $receipt = $this->shiftLineCoverageForEdit($receipt, $previous, $editedRange);
+        }
+
+        $this->readFileState[$key] = $receipt;
+        if ($this->pendingReadFileState !== null) {
+            $this->pendingReadFileState[$key] = $receipt;
+        }
+
+        if ($content !== null) {
+            $this->fileStateCache->set($key, new FileState(
+                content: $content,
+                timestamp: time(),
+                offset: 1,
+                limit: null,
+                isPartialView: ($receipt['complete'] ?? false) !== true,
+            ));
+        }
+    }
+
+    /**
      * Record bytes from a virtual/remote filesystem without probing a
      * same-named path on the host.
      *
@@ -248,6 +296,7 @@ trait ToolUseContextConstructConcern
         }
 
         $value['complete'] = false;
+        unset($value['line_coverage'], $value['total_lines']);
         $value['observed_at_micros'] = (int) round(microtime(true) * 1_000_000);
         if (isset($this->pendingReadFileState[$key])) {
             $this->pendingReadFileState[$key] = $value;
@@ -301,6 +350,38 @@ trait ToolUseContextConstructConcern
         }
 
         return null;
+    }
+
+    /**
+     * Return a conflict reason unless the file matches disk and either the full
+     * file or the 1-based inclusive line range [$startLine, $endLine] was read.
+     */
+    public function fileRevisionErrorForRange(string $filePath, int $startLine, int $endLine): ?string
+    {
+        $revision = $this->getFileRevision($filePath);
+        if ($revision === null) {
+            return "Read tool first: {$filePath} must be read before writing.";
+        }
+        if (! $revision->local) {
+            return "File revision cannot be verified locally: {$filePath}. Read it again.";
+        }
+
+        $current = FileRevision::capture($filePath);
+        if ($current === null || ! $revision->sameVersion($current)) {
+            return "File changed since it was read: {$filePath}. Read it again before writing.";
+        }
+        if ($revision->complete) {
+            return null;
+        }
+
+        $key = $this->existingRevisionKey($filePath);
+        $receipt = $key === null ? null : ($this->readFileState[$key] ?? null);
+        if (is_array($receipt)
+            && $this->coverageCoversRange($this->lineCoverageFromReceipt($receipt), $startLine, $endLine)) {
+            return null;
+        }
+
+        return "Read the complete file first (omit offset and limit) or read lines {$startLine}-{$endLine}: {$filePath} was only partially read.";
     }
 
     /**
@@ -391,6 +472,18 @@ trait ToolUseContextConstructConcern
     {
         $this->pendingReadFileState ??= [];
         $this->mergeReadFileStateSnapshot($snapshot);
+    }
+
+    /**
+     * Snapshot only committed, model-visible read receipts (excludes the
+     * in-flight batch's unread Read results).
+     *
+     * @return array<string, array<string, mixed>>
+     * @internal
+     */
+    public function getCommittedReadFileStateSnapshot(): array
+    {
+        return $this->readFileState;
     }
 
     /**

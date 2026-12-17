@@ -73,10 +73,11 @@ final class ParallelToolExecutor
         // completion callbacks behind.
         $recordAborted = function (int $idx) use (&$results, &$completedResults, $blocks, $onComplete): void {
             $result = ToolResult::aborted();
-            $results[$idx] = $result->toApiFormat((string) ($blocks[$idx]['id'] ?? ''));
+            $blockId = (string) ($blocks[$idx]['id'] ?? '');
+            $results[$idx] = $result->toApiFormat($blockId);
             $completedResults[$idx] = $result;
             if ($onComplete) {
-                $onComplete($blocks[$idx]['name'], $result);
+                $onComplete($blocks[$idx]['name'], $result, $blockId !== '' ? $blockId : null);
             }
         };
         $recordTimedOut = function (int $idx) use (&$results, &$completedResults, $blocks, $onComplete): void {
@@ -84,18 +85,20 @@ final class ParallelToolExecutor
                 'Tool execution timed out.',
                 ['timedOut' => true],
             );
-            $results[$idx] = $result->toApiFormat((string) ($blocks[$idx]['id'] ?? ''));
+            $blockId = (string) ($blocks[$idx]['id'] ?? '');
+            $results[$idx] = $result->toApiFormat($blockId);
             $completedResults[$idx] = $result;
             if ($onComplete) {
-                $onComplete($blocks[$idx]['name'], $result);
+                $onComplete($blocks[$idx]['name'], $result, $blockId !== '' ? $blockId : null);
             }
         };
         $recordOversizedId = function (int $idx) use (&$results, &$completedResults, $blocks, $onComplete): void {
             $result = ToolResult::error('Tool result exceeded IPC size limit.');
-            $results[$idx] = $result->toApiFormat($this->boundedToolUseId($blocks[$idx]));
+            $boundedId = $this->boundedToolUseId($blocks[$idx]);
+            $results[$idx] = $result->toApiFormat($boundedId);
             $completedResults[$idx] = $result;
             if ($onComplete) {
-                $onComplete($blocks[$idx]['name'], $result);
+                $onComplete($blocks[$idx]['name'], $result, $boundedId !== '' ? $boundedId : null);
             }
         };
 
@@ -182,7 +185,8 @@ final class ParallelToolExecutor
                 // Parent.
                 $pids[$idx] = $pid;
                 if ($onStart) {
-                    $onStart($block['name'], $block['input'] ?? []);
+                    $blockId = (string) ($block['id'] ?? '');
+                    $onStart($block['name'], $block['input'] ?? [], $blockId !== '' ? $blockId : null);
                 }
             }
 
@@ -238,9 +242,10 @@ final class ParallelToolExecutor
                 unset($pids[$idx]);
                 if ($onComplete) {
                     $toolName = $blocks[$idx]['name'];
+                    $blockId = (string) ($blocks[$idx]['id'] ?? '');
                     $result = $completedResults[$idx]
                         ?? ToolResult::fromApiFormat($results[$idx]);
-                    $onComplete($toolName, $result);
+                    $onComplete($toolName, $result, $blockId !== '' ? $blockId : null);
                 }
             };
 

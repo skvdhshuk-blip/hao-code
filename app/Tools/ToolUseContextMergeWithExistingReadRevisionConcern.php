@@ -52,6 +52,66 @@ trait ToolUseContextMergeWithExistingReadRevisionConcern
         return $merged;
     }
 
+    /**
+     * @param array<int, array{0:int, 1:int}> $coverage
+     */
+    private function coverageCoversRange(array $coverage, int $startLine, int $endLine): bool
+    {
+        if ($startLine < 1 || $endLine < $startLine || $coverage === []) {
+            return false;
+        }
+
+        foreach ($this->mergeLineCoverage($coverage) as [$start, $end]) {
+            if ($start <= $startLine && $end >= $endLine) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $receipt
+     * @param array<string, mixed> $previous
+     * @param array{start: int, end: int, lineDelta: int} $editedRange
+     * @return array<string, mixed>
+     */
+    private function shiftLineCoverageForEdit(array $receipt, array $previous, array $editedRange): array
+    {
+        $receipt['complete'] = false;
+        $prevCoverage = $this->lineCoverageFromReceipt($previous);
+        $prevTotal = $this->totalLinesFromReceipt($previous);
+        if ($prevTotal !== null) {
+            $receipt['total_lines'] = max(0, $prevTotal + $editedRange['lineDelta']);
+        }
+        $shifted = [];
+        $startLine = $editedRange['start'];
+        $endLine = $editedRange['end'];
+        $delta = $editedRange['lineDelta'];
+        foreach ($prevCoverage as [$start, $end]) {
+            if ($end < $startLine) {
+                $shifted[] = [$start, $end];
+            } elseif ($start > $endLine) {
+                $newStart = max(1, $start + $delta);
+                $newEnd = $end + $delta;
+                if ($newEnd >= $newStart) {
+                    $shifted[] = [$newStart, $newEnd];
+                }
+            } else {
+                $newEnd = $end + $delta;
+                if ($newEnd >= $start) {
+                    $shifted[] = [$start, $newEnd];
+                }
+            }
+        }
+        if ($shifted !== []) {
+            $receipt['line_coverage'] = $shifted;
+            $receipt = $this->refreshCoverageCompleteness($receipt);
+        }
+
+        return $receipt;
+    }
+
     /** @param array<string, mixed> $receipt */
     private function refreshCoverageCompleteness(array $receipt): array
     {

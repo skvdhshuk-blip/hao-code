@@ -10,10 +10,22 @@ class McpServerConfigManager
 {
     private readonly SettingsFileStore $fileStore;
 
+    /** @var array<string, array<string, mixed>> */
+    private readonly array $inlineServers;
+
+    /**
+     * @param array<string, array<string, mixed>> $inlineServers
+     */
     public function __construct(
         private readonly ?string $workingDirectory = null,
+        ?string $globalSettingsPath = null,
+        array $inlineServers = [],
     ) {
-        $this->fileStore = new SettingsFileStore($workingDirectory);
+        $resolvedGlobal = is_string($globalSettingsPath) && trim($globalSettingsPath) !== ''
+            ? $globalSettingsPath
+            : null;
+        $this->fileStore = new SettingsFileStore($workingDirectory, $resolvedGlobal);
+        $this->inlineServers = array_filter($inlineServers, 'is_array');
     }
 
     /**
@@ -48,6 +60,13 @@ class McpServerConfigManager
             foreach ($this->readServersFromFile($path) as $name => $definition) {
                 $merged[$name] = $this->normalizeServerDefinition($name, $definition, $scope, $path);
             }
+        }
+
+        foreach ($this->inlineServers as $name => $definition) {
+            if (! is_string($name) || trim($name) === '') {
+                continue;
+            }
+            $merged[$name] = $this->normalizeServerDefinition($name, $definition, 'inline', '<inline>');
         }
 
         ksort($merged);

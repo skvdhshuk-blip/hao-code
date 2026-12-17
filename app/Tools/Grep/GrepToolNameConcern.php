@@ -285,7 +285,8 @@ DESC;
             return ToolResult::aborted('Grep search aborted.');
         }
 
-        if ($exitCode > 1) {
+        $timedOut = $exitCode === 2 && $truncated && str_contains($stderr, 'timed out');
+        if ($exitCode > 1 && ! ($timedOut && $output !== [])) {
             return ToolResult::error("ripgrep error: " . $stderr);
         }
 
@@ -300,7 +301,15 @@ DESC;
 
         $result = implode("\n", $output);
         if (empty($result)) {
+            if ($timedOut) {
+                return ToolResult::error("ripgrep error: " . $stderr);
+            }
+
             return ToolResult::success($this->noMatchesMessage($pattern));
+        }
+
+        if ($timedOut) {
+            $result .= "\n[Search timed out after ".self::RIPGREP_TIMEOUT_SECONDS.'s; partial results shown. Narrow your path or pattern to continue.]';
         }
 
         return ToolResult::success($result);

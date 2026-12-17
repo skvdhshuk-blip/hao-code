@@ -25,7 +25,7 @@ class GrepTool extends BaseTool
     private const MAX_HEAD_LIMIT = 1_000;
     private const MAX_OFFSET = 100_000;
     private const PHP_FALLBACK_OUTPUT_MAX = 1_000_000;
-    private const RIPGREP_TIMEOUT_SECONDS = 10.0;
+    private const RIPGREP_TIMEOUT_SECONDS = 25.0;
     private const RIPGREP_STDERR_MAX = 32_000;
     private const RIPGREP_OUTPUT_MAX = 1_000_000;
     private const IGNORED_DIRECTORIES = [
@@ -33,7 +33,18 @@ class GrepTool extends BaseTool
         '.hg',
         '.svn',
         '.claude/worktrees',
+        '.data/worktrees',
+        '.cache',
+        '.next',
+        '.nuxt',
+        '.venv',
+        '__pycache__',
         'node_modules',
         'vendor',
+        'target',
+        'dist',
+        'build',
+        'library',
+        'temp',
     ];
 }

@@ -40,15 +40,21 @@ final class AgentFinalResponseCoordinator
             if ($isCancelled()) {
                 return AgentRunOutcome::cancelled();
             }
-            $compactor->microCompact($history);
-            $messages = $history->getMessagesForApi($maxImages);
-            $messages[] = [
+            $finalPrompt = [
                 'role' => 'user',
                 'content' => $reason === 'repeated identical tool failure'
                     ? 'The same tool failure has repeated several times. Do not call tools. Return the best final answer now using the evidence already collected, and state any remaining uncertainty.'
                     : 'The tool-turn limit has been reached. Do not call tools. Return the best final answer now using the evidence already collected, and state any remaining uncertainty.',
             ];
+            $messages = $history->getMessagesForApi($maxImages);
+            $messages[] = $finalPrompt;
             $estimated = ContextBudget::estimateTokens($systemPrompt, $messages, []);
+            if ($estimated > $maxInputTokens) {
+                $compactor->microCompact($history);
+                $messages = $history->getMessagesForApi($maxImages);
+                $messages[] = $finalPrompt;
+                $estimated = ContextBudget::estimateTokens($systemPrompt, $messages, []);
+            }
             if ($estimated > $maxInputTokens) {
                 $compactor->compact($history);
                 if ($costTracker->shouldStop()) {

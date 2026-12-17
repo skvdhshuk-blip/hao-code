@@ -388,11 +388,35 @@ class ContextCompactor
             }
 
             foreach ($message['content'] as &$block) {
-                if (($block['type'] ?? '') !== 'tool_result' || ! is_string($block['content'] ?? null)) {
+                if (($block['type'] ?? '') !== 'tool_result') {
                     continue;
                 }
 
-                $content = $block['content'];
+                $content = $block['content'] ?? null;
+                if (is_array($content)) {
+                    $hasImage = false;
+                    $keptText = [];
+                    foreach ($content as $nested) {
+                        if (! is_array($nested)) {
+                            continue;
+                        }
+                        if (($nested['type'] ?? '') === 'image') {
+                            $hasImage = true;
+                        } elseif (($nested['type'] ?? '') === 'text' && is_string($nested['text'] ?? null)) {
+                            $keptText[] = $nested['text'];
+                        }
+                    }
+                    if (! $hasImage) {
+                        continue;
+                    }
+                    $prefix = $keptText !== [] ? implode("\n", $keptText)."\n" : '';
+                    $block['content'] = mb_substr($prefix.'[Large image tool result omitted during emergency context compaction]', 0, max($previewChars, 128));
+                    $trimmed++;
+                    continue;
+                }
+                if (! is_string($content)) {
+                    continue;
+                }
                 if (mb_strlen($content) <= $previewChars) {
                     continue;
                 }
@@ -522,6 +546,20 @@ class ContextCompactor
                         $text .= "[Tool call: {$name}({$input})]\n";
                     } elseif ($type === 'tool_result') {
                         $result = $block['content'] ?? '';
+                        if (is_array($result)) {
+                            $segments = [];
+                            foreach ($result as $nested) {
+                                if (! is_array($nested)) {
+                                    continue;
+                                }
+                                if (($nested['type'] ?? '') === 'text' && is_string($nested['text'] ?? null)) {
+                                    $segments[] = $nested['text'];
+                                } elseif (($nested['type'] ?? '') === 'image') {
+                                    $segments[] = '[image]';
+                                }
+                            }
+                            $result = implode(' ', $segments);
+                        }
                         if (is_string($result) && mb_strlen($result) > 800) {
                             $result = mb_substr($result, 0, 800) . '...';
                         }

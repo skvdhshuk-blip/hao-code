@@ -92,7 +92,11 @@ DESC;
         ]);
 
         try {
-            $messages = $this->applier->apply($envelope, $context);
+            $messages = $this->applier->apply(
+                $envelope,
+                $context,
+                enforceWorkingDirectoryBoundary: $context->runContext?->sandbox !== null,
+            );
             $span?->setAttribute('result', 'success');
             $span?->setAttribute('duration_ms', (int) round((microtime(true) - $startTime) * 1000));
             $span?->end();

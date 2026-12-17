@@ -28,15 +28,25 @@ final class ProcessSupervisor
             throw new \RuntimeException('Bash executable was not found on PATH; Bash-based tools require bash to run commands.');
         }
 
+        // Isolate FD 3 (used by parent IPC event pipes such as hao-code-cli's
+        // worker channel) so detached child commands cannot pin it open after
+        // the worker exits. Leave higher FDs untouched so parent-owned FIFO
+        // capture handles are not unexpectedly closed on POSIX/macOS.
+        $fdGuard = '';
+        if (PHP_OS_FAMILY !== 'Windows' && ! array_key_exists(3, $descriptors)) {
+            $fdGuard = 'exec 3>&- 2>/dev/null || true; ';
+            $descriptors[3] = ['file', '/dev/null', 'r'];
+        }
+
         // Prefer setsid so the child is a session/group leader and can be
         // signalled as a whole tree via kill(-pid, sig). Without setsid,
         // enable job control and an EXIT trap that kills the shell's group.
         $setsid = self::findExecutable('setsid', $path);
         $shellFlag = $loginShell ? '-lc' : '-c';
         if ($setsid !== null) {
-            $cmd = [$setsid, $bash, $shellFlag, $commandScript];
+            $cmd = [$setsid, $bash, $shellFlag, $fdGuard.$commandScript];
         } else {
-            $guarded = 'set -m; '
+            $guarded = $fdGuard.'set -m; '
                 .'trap \'status=$?; kill -TERM -$$ 2>/dev/null; kill -KILL -$$ 2>/dev/null; exit $status\' EXIT INT TERM HUP; '
                 .$commandScript;
             $cmd = [$bash, $shellFlag, $guarded];

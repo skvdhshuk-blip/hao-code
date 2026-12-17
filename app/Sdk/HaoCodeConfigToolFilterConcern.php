@@ -36,7 +36,20 @@ trait HaoCodeConfigToolFilterConcern
                 return true;
             }
 
-            return in_array($toolName, $this->allowedTools, true);
+            if (in_array($toolName, $this->allowedTools, true)) {
+                return true;
+            }
+            if (str_starts_with($toolName, 'mcp__')) {
+                foreach ($this->allowedTools as $allowed) {
+                    if (str_starts_with($allowed, 'mcp__')
+                        && str_ends_with($allowed, '*')
+                        && str_starts_with($toolName, substr($allowed, 0, -1))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         };
     }
 

@@ -283,19 +283,25 @@ class FileReadToolTest extends TestCase
         unlink($file);
     }
 
-    public function test_image_returns_explicit_unsupported_error_without_base64_text(): void
+    public function test_image_returns_base64_content_block_without_raw_base64_in_text_output(): void
     {
-        $file = $this->makeTmpFile(base64_decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z9ZkAAAAASUVORK5CYII=',
-            true,
-        ));
+        $pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z9ZkAAAAASUVORK5CYII=';
+        $file = $this->makeTmpFile(base64_decode($pngBase64, true));
 
         $result = $this->tool->call(['file_path' => $file], $this->context);
 
-        $this->assertTrue($result->isError);
-        $this->assertStringContainsString('image content blocks', $result->output);
-        $this->assertStringNotContainsString('base64,', $result->output);
+        $this->assertFalse($result->isError, $result->output);
+        $this->assertStringContainsString('image/png', $result->output);
+        $this->assertStringNotContainsString($pngBase64, $result->output);
+        $this->assertIsArray($result->contentBlocks);
+        $this->assertCount(2, $result->contentBlocks);
+        $this->assertSame('image', $result->contentBlocks[1]['type']);
+        $this->assertSame('image/png', $result->contentBlocks[1]['source']['media_type']);
+        $this->assertSame($pngBase64, $result->contentBlocks[1]['source']['data']);
         $this->assertFalse($this->context->wasFileRead($file));
+        $api = $result->toApiFormat('toolu_img');
+        $this->assertIsArray($api['content']);
+        $this->assertSame('image', $api['content'][1]['type']);
         unlink($file);
     }
 

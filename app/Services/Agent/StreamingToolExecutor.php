@@ -224,7 +224,8 @@ class StreamingToolExecutor
 
         if ($this->onToolStart) {
             try {
-                ($this->onToolStart)($block['name'], $block['input'] ?? []);
+                $blockId = (string) ($block['id'] ?? '');
+                ($this->onToolStart)($block['name'], $block['input'] ?? [], $blockId !== '' ? $blockId : null);
             } catch (\Throwable $e) {
                 // A host callback is allowed to abort the stream by throwing,
                 // but the child must not outlive that failure or leave its IPC
@@ -300,7 +301,8 @@ class StreamingToolExecutor
                     }
                 }
                 $toolResult ??= $this->resultArrayToToolResult($result);
-                ($this->onToolComplete)($info['block']['name'], $toolResult);
+                $blockId = (string) ($info['block']['id'] ?? '');
+                ($this->onToolComplete)($info['block']['name'], $toolResult, $blockId !== '' ? $blockId : null);
             }
         };
 
@@ -380,10 +382,10 @@ class StreamingToolExecutor
                 $block,
                 $this->context,
                 $this->onToolStart,
-                function (string $toolName, ToolResult $toolResult) use (&$completedResult): void {
+                function (string $toolName, ToolResult $toolResult, ?string $toolUseId = null) use (&$completedResult): void {
                     $completedResult = $toolResult;
                     if ($this->onToolComplete) {
-                        ($this->onToolComplete)($toolName, $toolResult);
+                        ($this->onToolComplete)($toolName, $toolResult, $toolUseId);
                     }
                 },
             );
@@ -455,7 +457,8 @@ class StreamingToolExecutor
                 @unlink($info['temp_file']);
             }
             if ($notifyCompletion && $this->onToolComplete) {
-                $completedToolNames[] = $info['block']['name'];
+                $blockId = (string) ($info['block']['id'] ?? '');
+                $completedToolNames[] = [$info['block']['name'], $blockId !== '' ? $blockId : null];
             }
         }
         $this->earlyPids = [];
@@ -464,10 +467,11 @@ class StreamingToolExecutor
         // SDK streaming callbacks suspend their Fiber; the consumer may abandon
         // the generator at the first terminal event and force-close that Fiber.
         if ($this->onToolComplete) {
-            foreach ($completedToolNames as $toolName) {
+            foreach ($completedToolNames as [$toolName, $toolUseId]) {
                 ($this->onToolComplete)(
                     $toolName,
                     ToolResult::aborted(),
+                    $toolUseId,
                 );
             }
         }

@@ -20,8 +20,19 @@ class GlobTool extends BaseTool
         '.hg',
         '.svn',
         '.claude/worktrees',
+        '.data/worktrees',
+        '.cache',
+        '.next',
+        '.nuxt',
+        '.venv',
+        '__pycache__',
         'node_modules',
         'vendor',
+        'target',
+        'dist',
+        'build',
+        'library',
+        'temp',
     ];
 
     public function name(): string
@@ -73,10 +84,15 @@ DESC;
             return ToolResult::error('Glob pattern is too long; narrow the search pattern.');
         }
 
+        [$searchDir, $searchPattern] = $this->narrowSearchRoot($path, $pattern);
+        if (! is_dir($searchDir)) {
+            return ToolResult::success("No files matched pattern: {$pattern}");
+        }
+
         try {
             $regexPatterns = array_map(
                 fn (string $expandedPattern): string => $this->globToRegex($expandedPattern),
-                $this->expandBracePatterns($pattern),
+                $this->expandBracePatterns($searchPattern),
             );
         } catch (\LengthException $e) {
             return ToolResult::error($e->getMessage());
@@ -96,7 +112,7 @@ DESC;
         }
         try {
             $this->globRecursive(
-                $path,
+                $searchDir,
                 $regexPatterns,
                 $gitignoreMatcher,
                 $matches,
@@ -260,11 +276,33 @@ DESC;
         }
     }
 
+    /** @return array{0: string, 1: string} */
+    private function narrowSearchRoot(string $basePath, string $pattern): array
+    {
+        if (str_contains($pattern, '..') || str_starts_with($pattern, '/')) {
+            return [$basePath, $pattern];
+        }
+        $segments = explode('/', $pattern);
+        if (count($segments) < 2) {
+            return [$basePath, $pattern];
+        }
+        $prefix = [];
+        while (count($segments) > 1 && strpbrk($segments[0], '*?[{') === false && $segments[0] !== '') {
+            $prefix[] = array_shift($segments);
+        }
+        if ($prefix === []) {
+            return [$basePath, $pattern];
+        }
+
+        return [rtrim($basePath, '/').'/'.implode('/', $prefix), implode('/', $segments)];
+    }
+
     private function isIgnoredPath(string $relativePath): bool
     {
         $relativePath = str_replace('\\', '/', ltrim($relativePath, '/'));
+        $wrapped = '/'.$relativePath.'/';
         foreach (self::IGNORED_DIRECTORIES as $ignored) {
-            if ($relativePath === $ignored || str_starts_with($relativePath, $ignored.'/')) {
+            if (str_contains($wrapped, '/'.$ignored.'/')) {
                 return true;
             }
         }

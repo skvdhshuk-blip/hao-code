@@ -41,6 +41,9 @@ final class AgentRunContextFactory
         if ($config->maxTokens !== null) {
             $settings->set('max_tokens', $config->maxTokens);
         }
+        if ($config->contextWindow !== null) {
+            $settings->set('context_window', $config->contextWindow);
+        }
         if ($config->providerType !== null) {
             $settings->set(
                 'provider_type',

@@ -317,10 +317,11 @@ class ToolOrchestrator
             $results = [];
             foreach ($toolUseBlocks as $block) {
                 $result = ToolResult::aborted();
+                $blockId = (string) ($block['id'] ?? '');
                 if ($onToolComplete) {
-                    $onToolComplete((string) ($block['name'] ?? ''), $result);
+                    $onToolComplete((string) ($block['name'] ?? ''), $result, $blockId !== '' ? $blockId : null);
                 }
-                $results[] = $result->toApiFormat((string) ($block['id'] ?? ''));
+                $results[] = $result->toApiFormat($blockId);
             }
 
             return $results;

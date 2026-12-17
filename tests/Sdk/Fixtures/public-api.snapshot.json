@@ -658,7 +658,7 @@
         "internal": false,
         "methods": {
             "__construct": {
-                "signature": "public function __construct(?string $apiKey = null, ?string $model = null, ?string $baseUrl = null, ?string $providerType = null, ?int $maxTokens = null, ?string $cwd = null, int $maxTurns = 50, ?float $maxBudgetUsd = null, ?string $permissionMode = null, array $allowedTools = [], array $disallowedTools = [], ?string $systemPrompt = null, ?string $appendSystemPrompt = null, ?bool $thinkingEnabled = null, ?int $thinkingBudget = null, mixed $onText = null, mixed $onThinking = null, mixed $onToolStart = null, mixed $onToolComplete = null, mixed $onTurnStart = null, bool $ephemeral = true, array $tools = [], array $skills = [], ?HaoCode\\Sdk\\AbortController $abortController = null, ?string $sessionId = null, bool $continueSession = false, ?array $responseSchema = null, ?HaoCode\\Sdk\\CredentialPool $credentialPool = null, ?HaoCode\\Sdk\\Sandbox\\SandboxConfig $sandbox = null, string $memorySummaryLevel = \"l0\", ?string $memoryStoragePath = null, array $skillDirectories = [], bool $recursiveSkillDiscovery = false, array $interruptOn = [], bool $enableAskUser = false, ?HaoCode\\Sdk\\Memory\\MemoryStoreInterface $memoryStore = null, ?string $hitlMode = null, ?string $hitlReviewModel = null, ?string $hitlAllowlistPath = null, ?bool $oauthBearer = null, array $images = [], array $headers = [], int $structuredMaxRetries = 1, bool $webfetchAllowPrivateNetworks = false, array $webfetchPrivateAllowList = [], int $webfetchMaxBytes = 5242880, bool $allowCwdOverride = false, string $contextPreset = \"coding\", ?string $goal = null, int $goalVerificationRounds = 1, ?array $goalReminder = null, string $planExitPolicy = \"approval\", ?Closure $goalVerifier = null)",
+                "signature": "public function __construct(?string $apiKey = null, ?string $model = null, ?string $baseUrl = null, ?string $providerType = null, ?int $maxTokens = null, ?string $cwd = null, int $maxTurns = 50, ?float $maxBudgetUsd = null, ?string $permissionMode = null, array $allowedTools = [], array $disallowedTools = [], ?string $systemPrompt = null, ?string $appendSystemPrompt = null, ?bool $thinkingEnabled = null, ?int $thinkingBudget = null, mixed $onText = null, mixed $onThinking = null, mixed $onToolStart = null, mixed $onToolComplete = null, mixed $onTurnStart = null, bool $ephemeral = true, array $tools = [], array $skills = [], ?HaoCode\\Sdk\\AbortController $abortController = null, ?string $sessionId = null, bool $continueSession = false, ?array $responseSchema = null, ?HaoCode\\Sdk\\CredentialPool $credentialPool = null, ?HaoCode\\Sdk\\Sandbox\\SandboxConfig $sandbox = null, string $memorySummaryLevel = \"l0\", ?string $memoryStoragePath = null, array $skillDirectories = [], bool $recursiveSkillDiscovery = false, array $interruptOn = [], bool $enableAskUser = false, ?HaoCode\\Sdk\\Memory\\MemoryStoreInterface $memoryStore = null, ?string $hitlMode = null, ?string $hitlReviewModel = null, ?string $hitlAllowlistPath = null, ?bool $oauthBearer = null, array $images = [], array $headers = [], int $structuredMaxRetries = 1, bool $webfetchAllowPrivateNetworks = false, array $webfetchPrivateAllowList = [], int $webfetchMaxBytes = 5242880, bool $allowCwdOverride = false, string $contextPreset = \"coding\", ?string $goal = null, int $goalVerificationRounds = 1, ?array $goalReminder = null, string $planExitPolicy = \"approval\", ?Closure $goalVerifier = null, ?int $contextWindow = null, array $mcpServers = [])",
                 "api": false,
                 "internal": false
             },
@@ -726,6 +726,11 @@
             },
             "contextPreset": {
                 "signature": "public readonly string $contextPreset",
+                "api": true,
+                "internal": false
+            },
+            "contextWindow": {
+                "signature": "public readonly ?int $contextWindow",
                 "api": true,
                 "internal": false
             },
@@ -821,6 +826,11 @@
             },
             "maxTurns": {
                 "signature": "public readonly int $maxTurns",
+                "api": true,
+                "internal": false
+            },
+            "mcpServers": {
+                "signature": "public readonly array $mcpServers",
                 "api": true,
                 "internal": false
             },
@@ -1310,12 +1320,12 @@
                 "internal": false
             },
             "toolResult": {
-                "signature": "public static function toolResult(string $toolName, string $output, bool $isError = false, ?int $durationMs = null, ?HaoCode\\Contracts\\RunTerminationReason $terminationReason = null) : self",
+                "signature": "public static function toolResult(string $toolName, string $output, bool $isError = false, ?int $durationMs = null, ?HaoCode\\Contracts\\RunTerminationReason $terminationReason = null, ?string $toolUseId = null) : self",
                 "api": true,
                 "internal": false
             },
             "toolStart": {
-                "signature": "public static function toolStart(string $toolName, array $input) : self",
+                "signature": "public static function toolStart(string $toolName, array $input, ?string $toolUseId = null) : self",
                 "api": true,
                 "internal": false
             },
@@ -1408,6 +1418,11 @@
             },
             "toolOutput": {
                 "signature": "public readonly ?string $toolOutput",
+                "api": true,
+                "internal": false
+            },
+            "toolUseId": {
+                "signature": "public readonly ?string $toolUseId",
                 "api": true,
                 "internal": false
             },

@@ -204,7 +204,7 @@ DESC;
             return ToolResult::error("Failed to write notebook file: {$path}: {$e->getMessage()}");
         }
 
-        $context->recordFileRead($path, $json);
+        $context->recordFileWrite($path, $json);
         $message = match ($editMode) {
             'delete' => "Deleted cell {$cellNumber}",
             'insert' => "Inserted new cell at index {$cellNumber}",

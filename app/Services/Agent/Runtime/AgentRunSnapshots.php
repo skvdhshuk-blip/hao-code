@@ -280,10 +280,33 @@ trait AgentRunSnapshots
         $this->lastTurnInputTokens = $metrics['last_input'];
     }
 
+    /**
+     * Queue committed read receipts restored from a prior session transcript so
+     * follow-up turns do not have to re-read unchanged files.
+     *
+     * @param array<string, array<string, mixed>> $snapshot
+     * @internal
+     */
+    public function restoreReadFileState(array $snapshot): void
+    {
+        if ($snapshot === []) {
+            return;
+        }
+        $this->lastPersistedReadFileState = $snapshot;
+        if ($this->toolUseContext !== null) {
+            $this->toolUseContext->mergeReadFileStateSnapshot($snapshot);
+
+            return;
+        }
+        $this->restoredReadFileState = $snapshot;
+    }
+
     public function resetSessionMetrics(): void
     {
         $this->aborted = false;
         $this->sessionStarted = false;
+        $this->restoredReadFileState = [];
+        $this->lastPersistedReadFileState = [];
         $this->runContext?->usageAccumulator?->reset();
         $this->lastTurnInputTokens = 0;
         $this->lastRunTurns = 0;

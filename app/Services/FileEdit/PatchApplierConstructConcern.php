@@ -25,7 +25,7 @@ trait PatchApplierConstructConcern
      *
      * @throws \RuntimeException on any failure (cleanup already done)
      */
-    public function apply(string $envelope, ToolUseContext $context): array
+    public function apply(string $envelope, ToolUseContext $context, bool $enforceWorkingDirectoryBoundary = true): array
     {
         $operations = $this->parser->parse($envelope);
 
@@ -33,10 +33,10 @@ trait PatchApplierConstructConcern
             throw new \RuntimeException('Patch envelope contains no operations.');
         }
 
-        $this->precheck($operations, $context);
+        $this->precheck($operations, $context, $enforceWorkingDirectoryBoundary);
 
         try {
-            $this->stage($operations, $context);
+            $this->stage($operations, $context, $enforceWorkingDirectoryBoundary);
         } catch (\Throwable $e) {
             $rollbackError = $this->rollback();
             throw new \RuntimeException(
@@ -59,13 +59,13 @@ trait PatchApplierConstructConcern
     }
 
     /** @param PatchOperation[] $operations */
-    private function precheck(array $operations, ToolUseContext $context): void
+    private function precheck(array $operations, ToolUseContext $context, bool $enforceWorkingDirectoryBoundary = true): void
     {
         $base = rtrim(realpath($context->workingDirectory) ?: $context->workingDirectory, '/');
         $targets = [];
 
         foreach ($operations as $op) {
-            $path = $this->resolve($op->path, $base);
+            $path = $this->resolve($op->path, $base, $enforceWorkingDirectoryBoundary);
             if (isset($targets[$path])) {
                 throw new \RuntimeException(
                     "Duplicate patch target: {$op->path} resolves to the same file as {$targets[$path]}."
@@ -130,12 +130,12 @@ trait PatchApplierConstructConcern
     }
 
     /** @param PatchOperation[] $operations */
-    private function stage(array $operations, ToolUseContext $context): void
+    private function stage(array $operations, ToolUseContext $context, bool $enforceWorkingDirectoryBoundary = true): void
     {
         $base = rtrim(realpath($context->workingDirectory) ?: $context->workingDirectory, '/');
 
         foreach ($operations as $op) {
-            $path = $this->resolve($op->path, $base);
+            $path = $this->resolve($op->path, $base, $enforceWorkingDirectoryBoundary);
 
             if ($op->type === 'delete') {
                 $this->prepared[] = [
@@ -315,7 +315,7 @@ trait PatchApplierConstructConcern
 
         foreach ($this->prepared as $entry) {
             if ($entry['operation']->type !== 'delete' && $entry['content'] !== null) {
-                $context->recordFileRead($entry['target'], $entry['content']);
+                $context->recordFileWrite($entry['target'], $entry['content']);
             }
         }
 

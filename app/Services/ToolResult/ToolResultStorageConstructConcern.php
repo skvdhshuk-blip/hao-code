@@ -289,7 +289,9 @@ trait ToolResultStorageConstructConcern
     {
         $totalChars = 0;
         foreach ($results as $r) {
-            $totalChars += mb_strlen($r['content'] ?? '');
+            if (is_string($r['content'] ?? null)) {
+                $totalChars += mb_strlen($r['content']);
+            }
         }
 
         if ($totalChars <= self::MAX_TOOL_RESULTS_PER_MESSAGE_CHARS) {
@@ -304,7 +306,11 @@ trait ToolResultStorageConstructConcern
         $candidates = [];
         foreach ($results as $idx => $r) {
             $id = $r['tool_use_id'];
-            $size = mb_strlen($r['content'] ?? '');
+            if (! is_string($r['content'] ?? null)) {
+                $this->seenIds[$id] = true;
+                continue;
+            }
+            $size = mb_strlen($r['content']);
 
             // Previously replaced → re-apply cached replacement
             if (isset($this->replacements[$id])) {
@@ -332,7 +338,9 @@ trait ToolResultStorageConstructConcern
         // Recalculate total after re-applying cached replacements
         $currentTotal = 0;
         foreach ($results as $r) {
-            $currentTotal += mb_strlen($r['content'] ?? '');
+            if (is_string($r['content'] ?? null)) {
+                $currentTotal += mb_strlen($r['content']);
+            }
         }
 
         // Replace largest fresh results until under budget

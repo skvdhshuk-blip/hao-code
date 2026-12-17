@@ -50,6 +50,12 @@ class AgentLoop
 
     private ?ToolUseContext $toolUseContext = null;
 
+    /** @var array<string, array<string, mixed>> Read receipts loaded from a resumed session. */
+    private array $restoredReadFileState = [];
+
+    /** @var array<string, array<string, mixed>> Last committed read receipts persisted to transcript. */
+    private array $lastPersistedReadFileState = [];
+
     private ?string $interruptSourceAgentId = null;
 
     private ?string $interruptSourceTeam = null;
@@ -561,6 +567,10 @@ class AgentLoop
                 planFilePath: $this->sessionManager->getPlanFilePath(),
                 revealedTools: $this->revealedTools(),
             );
+            if ($this->restoredReadFileState !== []) {
+                $context->mergeReadFileStateSnapshot($this->restoredReadFileState);
+                $this->restoredReadFileState = [];
+            }
             $context->beginReadReceiptBatch();
             $readReceiptBatchCommitted = false;
             try {

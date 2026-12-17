@@ -151,12 +151,12 @@ final class FiberMessageStream
                 $onText?->__invoke($delta);
                 \Fiber::getCurrent()?->suspend();
             },
-            static function (string $name, array $input) use ($queue, $onToolStart): void {
-                $queue->enqueue(Message::toolStart($name, $input));
+            static function (string $name, array $input, ?string $toolUseId = null) use ($queue, $onToolStart): void {
+                $queue->enqueue(Message::toolStart($name, $input, $toolUseId));
                 $onToolStart?->__invoke($name, $input);
                 \Fiber::getCurrent()?->suspend();
             },
-            static function (string $name, mixed $result) use ($queue, $onToolComplete): void {
+            static function (string $name, mixed $result, ?string $toolUseId = null) use ($queue, $onToolComplete): void {
                 $reason = $result->metadata['terminationReason'] ?? null;
                 $queue->enqueue(Message::toolResult(
                     $name,
@@ -164,6 +164,7 @@ final class FiberMessageStream
                     $result->isError,
                     $result instanceof \HaoCode\Tools\ToolResult ? $result->durationMs : null,
                     is_string($reason) ? RunTerminationReason::tryFrom($reason) : null,
+                    $toolUseId,
                 ));
                 $onToolComplete?->__invoke($name, $result);
                 \Fiber::getCurrent()?->suspend();

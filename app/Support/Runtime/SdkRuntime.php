@@ -306,7 +306,11 @@ final class SdkRuntime
             (int) $app->config('haocode.background_agent_poll_interval_ms', 250),
         ));
         $app->singleton(GitContext::class);
-        $app->singleton(McpServerConfigManager::class);
+        $app->singleton(McpServerConfigManager::class, fn (Container $app) => new McpServerConfigManager(
+            globalSettingsPath: is_string($app->config('haocode.global_settings_path'))
+                ? $app->config('haocode.global_settings_path')
+                : null,
+        ));
         $app->singleton(McpConnectionManager::class, fn (Container $app) => new McpConnectionManager(
             configManager: $app->make(McpServerConfigManager::class),
             tracer: $app->make(PhoenixTracer::class),

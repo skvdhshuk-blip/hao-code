@@ -28,7 +28,7 @@ trait FileEditToolNameConcern
 Performs exact string replacements in files.
 
 Usage:
-- You must use the `Read` tool at least once in the conversation before editing.
+- You must use the `Read` tool at least once in the conversation before editing (either the complete file by omitting `offset` and `limit`, or the line range containing `old_string` when `replace_all` is false).
 - The edit will FAIL if `old_string` is not unique in the file.
 - Use `replace_all` for replacing and renaming strings across the file.
 - Only use emojis if the user explicitly requests it.
@@ -73,13 +73,26 @@ DESC;
             return ToolResult::error("File does not exist: {$filePath}");
         }
 
-        if (($revisionError = $context->fileRevisionError($filePath)) !== null) {
-            return ToolResult::error(
-                $revisionError.' '.
-                "Next step: call Read on this exact path, then retry Edit."
-            );
-        }
         $expectedRevision = $context->getFileRevision($filePath);
+        $partialReadOnly = false;
+        if (($revisionError = $context->fileRevisionError($filePath)) !== null) {
+            if (! $replaceAll && $expectedRevision !== null && ! $expectedRevision->complete && $expectedRevision->local) {
+                $currentRevision = FileRevision::capture($filePath);
+                if ($currentRevision === null || ! $expectedRevision->sameVersion($currentRevision)) {
+                    return ToolResult::error(
+                        "File changed since it was read: {$filePath}. Read it again before writing. "
+                        .'Next step: call Read on this exact path, then retry Edit.'
+                    );
+                }
+                $partialReadOnly = true;
+            } else {
+                $hint = $expectedRevision !== null && ! $expectedRevision->complete
+                    ? 'Next step: call Read on this exact path (omit offset and limit to read the complete file), then retry Edit.'
+                    : 'Next step: call Read on this exact path, then retry Edit.';
+
+                return ToolResult::error($revisionError.' '.$hint);
+            }
+        }
 
         if (!is_writable($filePath)) {
             return ToolResult::error("File is not writable: {$filePath}");
@@ -94,6 +107,13 @@ DESC;
             return ToolResult::error("Unable to determine file size safely: {$filePath}");
         }
         if ($size > self::MAX_IN_MEMORY_EDIT_BYTES) {
+            if ($partialReadOnly) {
+                return ToolResult::error(
+                    $context->fileRevisionError($filePath).' '
+                    .'Next step: call Read on this exact path in full (omit offset and limit), then retry Edit.'
+                );
+            }
+
             return $this->editLargeFile(
                 $filePath,
                 $oldString,
@@ -148,11 +168,36 @@ DESC;
         }
 
         // Apply the edit
+        $editedRange = null;
         $originalContent = $content;
         if ($replaceAll) {
             $newContent = str_replace($actualOldString, $actualNewString, $content);
         } else {
             $pos = strpos($content, $actualOldString);
+            if ($partialReadOnly) {
+                if ($pos === false) {
+                    return ToolResult::error(
+                        $context->fileRevisionError($filePath).' '
+                        .'Next step: call Read on this exact path (omit offset and limit), then retry Edit.'
+                    );
+                }
+                $startLine = (int) preg_match_all('/\r\n|\n|\r/', substr($content, 0, $pos)) + 1;
+                $oldBreaks = (int) preg_match_all('/\r\n|\n|\r/', $actualOldString);
+                $endsWithBreak = preg_match('/(?:\r\n|\n|\r)$/', $actualOldString) === 1;
+                $bodyBeforeTrailingBreak = $endsWithBreak ? (preg_replace('/(?:\r\n|\n|\r)$/', '', $actualOldString) ?? '') : $actualOldString;
+                $endLine = $startLine + max(0, $oldBreaks - ($endsWithBreak && $bodyBeforeTrailingBreak !== '' ? 1 : 0));
+                if (($rangeError = $context->fileRevisionErrorForRange($filePath, $startLine, $endLine)) !== null) {
+                    return ToolResult::error(
+                        $rangeError.' Next step: call Read on this exact path for those lines (or omit offset and limit), then retry Edit.'
+                    );
+                }
+                $newBreaks = (int) preg_match_all('/\r\n|\n|\r/', $actualNewString);
+                $editedRange = [
+                    'start' => $startLine,
+                    'end' => $endLine,
+                    'lineDelta' => $newBreaks - $oldBreaks,
+                ];
+            }
             if ($pos !== false) {
                 $newContent = substr($content, 0, $pos) . $actualNewString . substr($content, $pos + strlen($actualOldString));
             } else {
@@ -181,7 +226,7 @@ DESC;
         } catch (\Throwable $e) {
             return ToolResult::error("Failed to write file: {$filePath}. {$e->getMessage()}");
         }
-        $context->recordFileRead($filePath, $newContent, 1, null, false);
+        $context->recordFileWrite($filePath, $newContent, editedRange: $editedRange);
 
         // Generate diff output
         $changeSummary = DiffGenerator::changeSummary($originalContent, $newContent);
@@ -295,7 +340,7 @@ DESC;
 
         $revision = FileRevision::capture($filePath, true);
         if ($revision !== null) {
-            $context->recordObservedFileRevision($revision);
+            $context->recordFileWrite($filePath, revision: $revision);
         }
 
         $output = "Successfully edited {$filePath} (large file; change summary omitted above "

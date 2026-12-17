@@ -360,6 +360,7 @@ trait ConversationStreamResumeInterruptConcern
 
         $loadedHistory = new MessageHistory;
         $loadedPendingAssistants = [];
+        $loadedReadFileState = [];
 
         foreach ($entries as $entry) {
             $type = $entry['type'] ?? null;
@@ -373,6 +374,9 @@ trait ConversationStreamResumeInterruptConcern
                         $entry['tool_results'],
                         is_string($entry['user_text'] ?? null) ? $entry['user_text'] : null,
                     );
+                }
+                if (is_array($entry['read_file_state'] ?? null) && $entry['read_file_state'] !== []) {
+                    $loadedReadFileState = $entry['read_file_state'];
                 }
             } elseif ($type === 'interrupt_pending' && isset($entry['checkpoint']['assistant_message'])) {
                 $interruptId = (string) ($entry['interrupt']['id'] ?? '');
@@ -411,6 +415,9 @@ trait ConversationStreamResumeInterruptConcern
         $canonicalId = $sessionManager->getLastResolvedSessionId() ?? $sessionId;
         $this->loop->getSessionManager()->switchToSession($canonicalId);
         $history->replaceMessages($loadedHistory->getMessages());
+        if ($loadedReadFileState !== []) {
+            $this->loop->restoreReadFileState($loadedReadFileState);
+        }
         $this->loop->markSessionResumed();
     }
 

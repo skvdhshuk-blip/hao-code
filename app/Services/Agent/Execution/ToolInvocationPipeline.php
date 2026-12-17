@@ -128,14 +128,15 @@ trait ToolInvocationPipeline
             return ToolResult::aborted()->toApiFormat($toolUseId);
         }
 
+        $eventToolUseId = $toolUseId !== '' ? $toolUseId : null;
         if ($onStart) {
-            $onStart($toolName, $input);
+            $onStart($toolName, $input, $eventToolUseId);
         }
 
         if ($context->isAborted()) {
             $result = ToolResult::aborted();
             if ($onComplete) {
-                $onComplete($toolName, $result);
+                $onComplete($toolName, $result, $eventToolUseId);
             }
 
             return $result->toApiFormat($toolUseId);
@@ -234,7 +235,7 @@ trait ToolInvocationPipeline
         }
 
         if ($onComplete) {
-            $onComplete($toolName, $result);
+            $onComplete($toolName, $result, $eventToolUseId);
         }
 
         return $result->toApiFormat($toolUseId);

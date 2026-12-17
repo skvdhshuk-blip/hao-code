@@ -452,8 +452,27 @@ trait HaoCodeConfigConstructConcern
          * @var (\Closure(string, string): (bool|string))|null
          */
         public readonly ?\Closure $goalVerifier = null,
+        /**
+         * Optional context window size override in tokens (useful for custom
+         * gateway models not listed in the built-in catalog). null uses the
+         * catalog or settings default.
+         *
+         * @api
+         */
+        public readonly ?int $contextWindow = null,
+        /**
+         * Inline MCP server definitions scoped to this run, keyed by server
+         * name (merged on top of global/project settings).
+         *
+         * @api
+         * @var array<string, array<string, mixed>>
+         */
+        public readonly array $mcpServers = [],
     ) {
         $this->resolveSettings($permissionMode, $thinkingEnabled, $thinkingBudget, $providerType);
+        if ($this->contextWindow !== null && $this->contextWindow < 1) {
+            throw new \InvalidArgumentException('contextWindow must be a positive integer or null.');
+        }
         ContextPreset::assertValid($this->contextPreset);
         if ($this->goalVerifier !== null && trim((string) $goal) === '') {
             throw new \InvalidArgumentException('goalVerifier requires a non-empty goal.');

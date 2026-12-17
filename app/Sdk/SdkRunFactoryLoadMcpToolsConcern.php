@@ -38,11 +38,16 @@ trait SdkRunFactoryLoadMcpToolsConcern
             return [[], null];
         }
 
-        $configManager = new McpServerConfigManager($projectDirectory);
+        $configuredGlobal = \HaoCode\Support\Runtime\SdkRuntime::config('haocode.global_settings_path');
+        $configManager = new McpServerConfigManager(
+            $projectDirectory,
+            is_string($configuredGlobal) && trim($configuredGlobal) !== '' ? $configuredGlobal : null,
+            $config->mcpServers,
+        );
         $servers = $configManager->listServers();
         if ($servers === []) {
             foreach ($config->allowedTools as $toolName) {
-                if (str_starts_with($toolName, 'mcp__')) {
+                if (str_starts_with($toolName, 'mcp__') && ! str_ends_with($toolName, '*')) {
                     throw McpConnectionException::application(
                         "Explicitly allowed MCP tool has no configured server: {$toolName}"
                     );
@@ -59,9 +64,19 @@ trait SdkRunFactoryLoadMcpToolsConcern
         foreach ($servers as $server) {
             $prefix = McpConnectionManager::buildToolName($server['name'], '');
             $isAllowed = $connectAll;
+            $requiresExact = false;
             foreach ($config->allowedTools as $toolName) {
-                if (str_starts_with($toolName, $prefix)) {
+                if (! str_starts_with($toolName, 'mcp__')) {
+                    continue;
+                }
+                if (str_ends_with($toolName, '*')) {
+                    $wildcardPrefix = substr($toolName, 0, -1);
+                    if (str_starts_with($prefix, $wildcardPrefix) || str_starts_with($wildcardPrefix, $prefix)) {
+                        $isAllowed = true;
+                    }
+                } elseif (str_starts_with($toolName, $prefix)) {
                     $isAllowed = true;
+                    $requiresExact = true;
                     break;
                 }
             }
@@ -72,7 +87,7 @@ trait SdkRunFactoryLoadMcpToolsConcern
             try {
                 $connectionManager->connectByName($server['name']);
             } catch (McpConnectionException $e) {
-                if (! $connectAll) {
+                if ($requiresExact && ! $connectAll) {
                     throw $e;
                 }
                 // Connection failures remain available through the manager.
@@ -123,6 +138,9 @@ trait SdkRunFactoryLoadMcpToolsConcern
         }
 
         foreach ($requestedNames as $requestedName) {
+            if (str_ends_with($requestedName, '*')) {
+                continue;
+            }
             if (($filter === null || $filter($requestedName)) && ! isset($registeredNames[$requestedName])) {
                 throw McpConnectionException::application(
                     "Explicitly allowed MCP tool was not discovered: {$requestedName}"

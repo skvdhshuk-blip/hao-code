@@ -106,7 +106,7 @@ final class HumanInterruptCoordinator
                             ToolOutcome::Aborted => ToolExecutionState::Cancelled,
                         }, $results[$index]);
                         if ($onToolComplete !== null) {
-                            $onToolComplete($action->toolName, $child);
+                            $onToolComplete($action->toolName, $child, $id !== '' ? $id : null);
                         }
                         continue;
                     }

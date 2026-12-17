@@ -69,6 +69,16 @@ trait BackgroundBashTaskManagerStartConcern
         @chmod($payloadFile, 0600);
 
         $autoload = dirname(__DIR__, 3).'/vendor/autoload.php';
+        if (! is_file($autoload)) {
+            $autoload = dirname(__DIR__, 5).'/autoload.php';
+        }
+        if (! is_file($autoload)) {
+            @unlink($payloadFile);
+            @unlink($outFile);
+            @unlink($statusFile);
+
+            return ToolResult::error('Failed to locate Composer autoloader for background command.');
+        }
         $supervisorCode = 'require '.var_export($autoload, true).'; '
             .'exit(\\HaoCode\\Tools\\Bash\\BackgroundBashSupervisor::runFromPayloadFile($argv[1] ?? ""));';
 
@@ -77,6 +87,9 @@ trait BackgroundBashTaskManagerStartConcern
             1 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'],
             2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'],
         ];
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $descriptors[3] = ['file', '/dev/null', 'r'];
+        }
 
         $process = @proc_open([PHP_BINARY, '-r', $supervisorCode, $payloadFile], $descriptors, $pipes, $cwd, $env);
         if (! is_resource($process)) {

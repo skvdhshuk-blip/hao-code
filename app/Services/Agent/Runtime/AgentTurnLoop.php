@@ -135,7 +135,9 @@ trait AgentTurnLoop
             $this->sessionManager,
             fn (): bool => $this->cancellationToken->isCancelled(),
             function (int $input, array $messages): void {
-                $this->lastTurnInputTokens = $input;
+                if ($input > 0) {
+                    $this->lastTurnInputTokens = $input;
+                }
                 $this->turnInjections->acknowledge($messages);
             },
             $this->maxContextImages(),
@@ -231,6 +233,10 @@ trait AgentTurnLoop
             planFilePath: $this->sessionManager->getPlanFilePath(),
             revealedTools: $this->revealedTools(),
         );
+        if ($this->restoredReadFileState !== []) {
+            $context->mergeReadFileStateSnapshot($this->restoredReadFileState);
+            $this->restoredReadFileState = [];
+        }
         $streamingExecutor->setContext($context, $onToolStart, $onToolComplete);
         $context->beginReadReceiptBatch();
         $state->readReceiptBatchCommitted = false;
@@ -247,10 +253,16 @@ trait AgentTurnLoop
             telemetryMessages: $this->messageHistory->getTelemetryMessagesForApi(),
         );
 
-        $this->lastTurnInputTokens = $this->costTracker->recordResponse(
+        $recordedInputTokens = $this->costTracker->recordResponse(
             $processor->usage(),
             $processor->getModel(),
         );
+        $rawUsage = $processor->getUsage();
+        $hasInvalidInput = (isset($rawUsage['input_tokens']) && (! is_int($rawUsage['input_tokens']) || $rawUsage['input_tokens'] < 0))
+            || (isset($rawUsage['context_input_tokens']) && (! is_int($rawUsage['context_input_tokens']) || $rawUsage['context_input_tokens'] < 0));
+        if ($recordedInputTokens > 0 || $hasInvalidInput) {
+            $this->lastTurnInputTokens = $recordedInputTokens;
+        }
         if ($this->isCancellationRequested()) {
             return AgentRunOutcome::cancelled();
         }
@@ -550,7 +562,12 @@ trait AgentTurnLoop
         // Record transcript
         // Auto-settlement has already persisted the assistant and its tool results.
         if (! $settledInterrupt) {
-            $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults, $persistentInjection);
+            $committedReads = $context->getCommittedReadFileStateSnapshot();
+            $readDelta = $committedReads !== $this->lastPersistedReadFileState ? $committedReads : [];
+            $this->transcriptLifecycle->persistTurn($assistantMessage, $toolResults, $persistentInjection, $readDelta);
+            if ($readDelta !== []) {
+                $this->lastPersistedReadFileState = $committedReads;
+            }
         }
 
         // Steer waited for this tool batch. It is the next user message,

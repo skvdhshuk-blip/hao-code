@@ -182,6 +182,10 @@ trait BashToolCloseForegroundCaptureFilesConcern
      */
     private function interpretExitCode(string $command, int $exitCode, string $output): array
     {
+        if (str_contains($command, "\n") || count(SensitivePathGuard::splitShellSegments($command)) > 1) {
+            return ['isExpected' => false, 'note' => null];
+        }
+
         // Extract the base command (first word)
         $baseCommand = preg_split('/\s+/', ltrim($command))[0] ?? '';
         $baseCommand = basename($baseCommand);

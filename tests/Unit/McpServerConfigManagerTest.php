@@ -49,9 +49,14 @@ class McpServerConfigManagerTest extends TestCase
         parent::tearDown();
     }
 
+    private function makeManager(?string $workingDirectory = null): McpServerConfigManager
+    {
+        return new McpServerConfigManager($workingDirectory, $this->globalSettingsPath);
+    }
+
     public function test_add_server_persists_project_stdio_config(): void
     {
-        $manager = new McpServerConfigManager;
+        $manager = $this->makeManager();
         $manager->addServer('demo', [
             'transport' => 'stdio',
             'command' => 'npx',
@@ -70,7 +75,7 @@ class McpServerConfigManagerTest extends TestCase
 
     public function test_project_definition_overrides_global_definition_with_same_name(): void
     {
-        $manager = new McpServerConfigManager;
+        $manager = $this->makeManager();
         $manager->addServer('shared', [
             'transport' => 'http',
             'url' => 'https://global.test/mcp',
@@ -89,11 +94,13 @@ class McpServerConfigManagerTest extends TestCase
         $this->assertSame('project', $server['scope']);
         $this->assertSame('stdio', $server['transport']);
         $this->assertFalse($server['enabled']);
+        $this->assertFileExists($this->globalSettingsPath);
+        $this->assertStringContainsString('https://global.test/mcp', (string) file_get_contents($this->globalSettingsPath));
     }
 
     public function test_set_enabled_and_remove_work_across_scopes(): void
     {
-        $manager = new McpServerConfigManager;
+        $manager = $this->makeManager();
         $manager->addServer('global-only', [
             'transport' => 'http',
             'url' => 'https://example.test/mcp',
@@ -115,7 +122,7 @@ class McpServerConfigManagerTest extends TestCase
     {
         $otherProject = $this->tmpDir.'/other-project';
         mkdir($otherProject, 0755, true);
-        $manager = new McpServerConfigManager($otherProject);
+        $manager = $this->makeManager($otherProject);
 
         $manager->addServer('other', [
             'transport' => 'http',
@@ -137,7 +144,7 @@ class McpServerConfigManagerTest extends TestCase
 
     public function test_oauth_config_keeps_only_supported_non_secret_settings(): void
     {
-        $manager = new McpServerConfigManager;
+        $manager = $this->makeManager();
         $manager->addServer('oauth-server', [
             'transport' => 'http',
             'url' => 'https://example.test/mcp',
@@ -166,7 +173,7 @@ class McpServerConfigManagerTest extends TestCase
         mkdir(dirname($path), 0755, true);
         $invalid = '{"mcp_servers":';
         file_put_contents($path, $invalid);
-        $manager = new McpServerConfigManager;
+        $manager = $this->makeManager();
 
         try {
             $manager->addServer('must-not-write', [
@@ -179,5 +186,22 @@ class McpServerConfigManagerTest extends TestCase
         }
 
         $this->assertSame($invalid, file_get_contents($path));
+    }
+
+    public function test_inline_servers_override_project_and_global_without_touching_disk(): void
+    {
+        $manager = new McpServerConfigManager($this->projectDir, $this->globalSettingsPath, [
+            'paseo' => [
+                'transport' => 'http',
+                'url' => 'http://127.0.0.1:8123/mcp',
+                'enabled' => true,
+            ],
+        ]);
+
+        $server = $manager->getServer('paseo');
+        $this->assertNotNull($server);
+        $this->assertSame('inline', $server['scope']);
+        $this->assertSame('http://127.0.0.1:8123/mcp', $server['url']);
+        $this->assertFileDoesNotExist($this->globalSettingsPath);
     }
 }

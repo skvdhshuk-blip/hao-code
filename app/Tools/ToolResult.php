@@ -12,11 +12,14 @@ class ToolResult
         public readonly ?array $data = null,
         public readonly ?string $safeError = null,
         public readonly ?int $durationMs = null,
+        /** @var array<int, array<string, mixed>>|null */
+        public readonly ?array $contentBlocks = null,
     ) {}
 
-    public static function success(string $output, ?array $metadata = null, ?array $data = null): self
+    /** @param array<int, array<string, mixed>>|null $contentBlocks */
+    public static function success(string $output, ?array $metadata = null, ?array $data = null, ?array $contentBlocks = null): self
     {
-        return new self($output, false, $metadata, data: $data);
+        return new self($output, false, $metadata, data: $data, contentBlocks: $contentBlocks);
     }
 
     public static function error(
@@ -59,6 +62,7 @@ class ToolResult
             $this->data,
             $this->safeError,
             $this->durationMs,
+            $this->contentBlocks,
         );
     }
 
@@ -73,6 +77,7 @@ class ToolResult
             $this->data,
             $this->safeError,
             $durationMs,
+            $this->contentBlocks,
         );
     }
 
@@ -93,6 +98,7 @@ class ToolResult
             $this->data,
             $this->safeError,
             $this->durationMs,
+            $this->contentBlocks,
         );
     }
 
@@ -113,6 +119,7 @@ class ToolResult
             'data' => $this->data,
             'safe_error' => $this->safeError,
             'duration_ms' => $this->durationMs,
+            'content_blocks' => $this->contentBlocks,
         ];
     }
 
@@ -134,17 +141,19 @@ class ToolResult
         $durationMs = isset($value['duration_ms']) && is_numeric($value['duration_ms'])
             ? (int) $value['duration_ms']
             : null;
+        $contentBlocks = $value['content_blocks'] ?? null;
 
         if (! is_string($output)
             || ! is_bool($isError)
             || ($metadata !== null && ! is_array($metadata))
             || ($data !== null && ! is_array($data))
             || ($safeError !== null && ! is_string($safeError))
+            || ($contentBlocks !== null && ! is_array($contentBlocks))
             || $outcome === null) {
             throw new \InvalidArgumentException('Invalid ToolResult IPC payload.');
         }
 
-        return new self($output, $isError, $metadata, $outcome, $data, $safeError, $durationMs);
+        return new self($output, $isError, $metadata, $outcome, $data, $safeError, $durationMs, $contentBlocks);
     }
 
     /**
@@ -156,7 +165,21 @@ class ToolResult
     {
         $output = $value['content'] ?? null;
         $isError = $value['is_error'] ?? false;
-        if (! is_string($output) || ! is_bool($isError)) {
+        if (! is_bool($isError)) {
+            throw new \InvalidArgumentException('Invalid tool result content block.');
+        }
+        if (is_array($output)) {
+            $texts = [];
+            foreach ($output as $block) {
+                if (is_array($block) && ($block['type'] ?? null) === 'text' && is_string($block['text'] ?? null)) {
+                    $texts[] = $block['text'];
+                }
+            }
+            $summary = $texts !== [] ? implode("\n", $texts) : '[multimodal tool result]';
+
+            return $isError ? self::error($summary) : self::success($summary, contentBlocks: $output);
+        }
+        if (! is_string($output)) {
             throw new \InvalidArgumentException('Invalid tool result content block.');
         }
 
@@ -168,6 +191,14 @@ class ToolResult
      */
     public function toApiFormat(string $toolUseId): array
     {
+        if (! $this->isError && is_array($this->contentBlocks) && $this->contentBlocks !== []) {
+            return [
+                'type' => 'tool_result',
+                'tool_use_id' => $toolUseId,
+                'content' => $this->contentBlocks,
+                'is_error' => false,
+            ];
+        }
         // Shell output can contain arbitrary bytes or end mid-character at a capture limit.
         // Substitute only in the model transcript, preserving the raw output for callers.
         $content = $this->output;

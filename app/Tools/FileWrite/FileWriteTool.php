@@ -122,7 +122,7 @@ DESC;
         // A successful write gives the agent authoritative knowledge of the file's
         // current contents, so subsequent refinements in the same session should not
         // be blocked by read-before-write.
-        $context->recordFileRead($filePath, $content, 1, null, false);
+        $context->recordFileWrite($filePath, $content);
 
         $action = $existed ? 'updated' : 'created';
         $lines = substr_count($content, "\n") + ($content !== '' ? 1 : 0);

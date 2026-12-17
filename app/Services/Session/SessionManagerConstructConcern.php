@@ -218,8 +218,10 @@ trait SessionManagerConstructConcern
 
     /**
      * Record a complete turn (user message → assistant response → tool results).
+     *
+     * @param array<string, array<string, mixed>> $readFileState
      */
-    public function recordTurn(array $assistantMessage, array $toolResults, ?string $userText = null): void
+    public function recordTurn(array $assistantMessage, array $toolResults, ?string $userText = null, array $readFileState = []): void
     {
         $entry = [
             'type' => 'assistant_turn',
@@ -228,6 +230,9 @@ trait SessionManagerConstructConcern
         ];
         if ($userText !== null && $userText !== '') {
             $entry['user_text'] = $userText;
+        }
+        if ($readFileState !== []) {
+            $entry['read_file_state'] = array_slice($readFileState, -500, null, true);
         }
         $this->recordEntry($entry);
     }
