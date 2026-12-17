@@ -173,6 +173,19 @@ class OpenAiProviderTest extends TestCase
         $this->assertSame(['input_tokens' => 10, 'output_tokens' => 4], $events[5]->data['usage']);
     }
 
+    public function test_stream_preserves_control_characters_in_multiline_text_delta(): void
+    {
+        $client = new MockHttpClient(new MockResponse([
+            "event: response.output_text.delta\r\ndata: {\"output_index\":0,\r\n",
+            "data: \"del",
+            "ta\":\"one\ttwo\x01\\nthree\"}\r\n\r\n",
+        ]));
+        $events = $this->collectEvents($client);
+        $this->assertEventTypes(['content_block_start', 'content_block_delta'], $events);
+        $this->assertSame("one\ttwo\x01\nthree", $events[1]->data['delta']['text']);
+        $this->assertSame(1, $client->getRequestsCount());
+    }
+
     public function test_stream_translates_function_call_into_tool_use_events(): void
     {
         $sse = $this->buildSseStream([

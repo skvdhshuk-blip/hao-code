@@ -14,7 +14,7 @@
         "open-telemetry/sdk": "^1.0",
         "open-telemetry/sem-conv": "^1.0",
         "sk-wang/hao-agent-core": "^0.1.0 || ^0.2.0",
-        "sk-wang/hao-ai": "^0.2.1",
+        "sk-wang/hao-ai": "^0.2.2",
         "swaggest/json-schema": "^0.12.43",
         "symfony/clock": "^6.4 || ^7.0 || ^8.0",
         "symfony/http-client": "^6.4 || ^7.0 || ^8.0",
