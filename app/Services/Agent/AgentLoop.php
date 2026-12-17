@@ -583,6 +583,7 @@ class AgentLoop
                 }
                 [$injected] = $this->turnInjections->drainForTools(0, $this->sessionManager->getSessionId());
                 $this->messageHistory->addToolResultMessage($resolution['results'], $injected);
+                $this->goalVerifier?->noteToolResults($resolution['results']);
                 $context->commitReadReceiptBatch();
                 $readReceiptBatchCommitted = true;
             } finally {

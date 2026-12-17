@@ -543,6 +543,7 @@ trait AgentTurnLoop
             $turnCount, $this->sessionManager->getSessionId(),
         );
         $this->messageHistory->addToolResultMessage($toolResults, $injected);
+        $this->goalVerifier?->noteToolResults($toolResults);
         $context->commitReadReceiptBatch();
         $state->readReceiptBatchCommitted = true;
 
