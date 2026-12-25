@@ -1,0 +1,1 @@
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_01","name":"get_time","args":{}},"thoughtSignature":"sig-call-01"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":5,"totalTokenCount":55},"modelVersion":"gemini-2.5-flash","responseId":"resp_gemini_tool"}

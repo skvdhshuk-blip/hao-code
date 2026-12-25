@@ -16,6 +16,9 @@ class ProviderTypeTest extends TestCase
         $this->assertSame('openai', ProviderType::normalizeExplicit('openai_responses'));
         $this->assertSame('openai_chat', ProviderType::normalizeExplicit('chat_completions'));
         $this->assertSame('anthropic', ProviderType::normalizeExplicit('anthropic'));
+        $this->assertSame('gemini', ProviderType::normalizeExplicit('gemini'));
+        $this->assertSame('gemini', ProviderType::normalizeExplicit('google'));
+        $this->assertSame('gemini', ProviderType::normalizeExplicit('google_gemini'));
     }
 
     public function test_normalize_explicit_rejects_unknown(): void

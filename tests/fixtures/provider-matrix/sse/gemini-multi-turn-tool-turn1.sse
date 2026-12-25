@@ -1,0 +1,1 @@
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"toolu_mt01","name":"get_time","args":{"timezone":"Asia/Tokyo"}},"thoughtSignature":"sig-mt-01"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":8,"totalTokenCount":38},"modelVersion":"gemini-2.5-flash","responseId":"resp_gemini_mt1"}

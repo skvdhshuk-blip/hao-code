@@ -1,0 +1,8 @@
+<?php
+
+namespace HaoCode\Services\Api;
+
+/** Bind the shared protocol adapter to the SDK's run-scoped settings contract. */
+class GeminiProvider extends \HaoAi\Provider\GeminiProvider implements SettingsAwareProvider
+{
+}

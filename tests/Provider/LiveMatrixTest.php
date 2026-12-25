@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Provider;
 
 use HaoCode\Services\Api\AnthropicProvider;
+use HaoCode\Services\Api\GeminiProvider;
 use HaoCode\Services\Api\OpenAiChatProvider;
 use HaoCode\Services\Api\OpenAiProvider;
 use PHPUnit\Framework\TestCase;
@@ -78,6 +79,21 @@ class LiveMatrixTest extends TestCase
         }
 
         $provider = new OpenAiChatProvider(apiKey: $key, model: 'gpt-4o-mini');
+        $this->assert_live_response($provider->streamMessages(
+            systemPrompt: [],
+            messages: [['role' => 'user', 'content' => 'Say hi in one word']],
+            tools: [],
+        ));
+    }
+
+    public function test_gemini_live(): void
+    {
+        $key = getenv('GEMINI_API_KEY');
+        if (! $key) {
+            $this->markTestSkipped('GEMINI_API_KEY not set');
+        }
+
+        $provider = new GeminiProvider(apiKey: $key, model: 'gemini-2.5-flash');
         $this->assert_live_response($provider->streamMessages(
             systemPrompt: [],
             messages: [['role' => 'user', 'content' => 'Say hi in one word']],

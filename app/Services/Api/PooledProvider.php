@@ -230,7 +230,7 @@ class PooledProvider implements ForkSafeProvider, SettingsAwareProvider
 
     private function isRateLimitError(ApiErrorException $e): bool
     {
-        return in_array($e->getErrorType(), ['rate_limit_error', 'overloaded_error'], true)
+        return in_array($e->getErrorType(), ['rate_limit_error', 'overloaded_error', 'resource_exhausted'], true)
             || $e->getCode() === 429;
     }
 

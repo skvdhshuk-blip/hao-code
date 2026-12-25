@@ -1,0 +1,1 @@
+data: {"candidates":[{"content":{"parts":[{"text":"{\"status\":\"ok\",\"count\":2}"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":10,"totalTokenCount":30},"modelVersion":"gemini-2.5-flash","responseId":"resp_gemini_struct"}

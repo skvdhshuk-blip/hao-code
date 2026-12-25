@@ -1,0 +1,1 @@
+{"name":"gemini-stream-error","provider":"gemini","kind":"stream_error","expected_error_type":"invalid_request_error","expected_message":"Gemini stream rejected"}

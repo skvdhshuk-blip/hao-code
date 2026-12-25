@@ -249,6 +249,126 @@ final class RuntimeProviderSwitchIntegrationTest extends TestCase
         new HaoCodeConfig(providerType: 'deepseek', baseUrl: 'https://api.deepseek.com.example.org');
     }
 
+    public function test_gemini_resolves_default_endpoint_isolated_env_key_and_pool_bucket(): void
+    {
+        $pool = new CredentialPool;
+        $pool->add('anthropic', new Credential(apiKey: 'anthropic-pool-sentinel'));
+        $pool->add('openai', new Credential(apiKey: 'openai-pool-sentinel'));
+        $pool->add('gemini', new Credential(apiKey: 'gemini-pool-key'));
+        $config = new HaoCodeConfig(
+            providerType: 'gemini',
+            model: 'gemini-2.5-flash',
+            cwd: $this->tempDirectory,
+            credentialPool: $pool,
+        );
+        $oldGemini = getenv('GEMINI_API_KEY');
+        $oldAnthropic = getenv('ANTHROPIC_API_KEY');
+        $oldOpenAi = getenv('OPENAI_API_KEY');
+        putenv('GEMINI_API_KEY=gemini-env-key');
+        putenv('ANTHROPIC_API_KEY=anthropic-env-sentinel');
+        putenv('OPENAI_API_KEY=openai-env-sentinel');
+        try {
+            $resolved = SdkRunFactory::createValidatedRunContext($config)->settings->resolveProviderConfig();
+            $this->assertSame('gemini', $resolved->providerType);
+            $this->assertSame('gemini-env-key', $resolved->apiKey);
+            $this->assertSame('https://generativelanguage.googleapis.com', $resolved->baseUrl);
+            $this->assertSame('gemini-2.5-flash', $resolved->model);
+            $this->assertSame(1_048_576, $resolved->contextWindow);
+
+            $request = [];
+            $fixture = (string) file_get_contents(
+                dirname(__DIR__).'/fixtures/provider-matrix/sse/gemini-text-only.sse',
+            );
+            $client = new StreamingClient(
+                apiKey: 'fallback-key',
+                model: 'gemini-2.5-flash',
+                httpClient: new MockHttpClient(function (string $method, string $url, array $options) use (&$request, $fixture): MockResponse {
+                    $request = ['method' => $method, 'url' => $url, 'headers' => $options['headers'] ?? []];
+
+                    return new MockResponse($fixture, ['http_code' => 200]);
+                }),
+                providerType: 'gemini',
+            );
+            $run = SdkRunFactory::create($config, SdkRuntime::app(AgentLoopFactory::class), $client);
+            try {
+                $this->assertSame('hi', $run->loop->run('hello'));
+                $this->assertSame('POST', $request['method']);
+                $this->assertSame(
+                    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+                    $request['url'],
+                );
+                $this->assertSame('gemini-pool-key', $this->headerValue($request['headers'], 'x-goog-api-key'));
+                $this->assertNull($this->headerValue($request['headers'], 'authorization'));
+                $this->assertNull($this->headerValue($request['headers'], 'x-api-key'));
+            } finally {
+                $run->close();
+            }
+
+            $noPoolConfig = new HaoCodeConfig(providerType: 'gemini', model: 'gemini-2.5-flash', cwd: $this->tempDirectory);
+            putenv('GEMINI_API_KEY');
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('GEMINI_API_KEY');
+            SdkRunFactory::createValidatedRunContext($noPoolConfig);
+        } finally {
+            putenv($oldGemini === false ? 'GEMINI_API_KEY' : 'GEMINI_API_KEY='.$oldGemini);
+            putenv($oldAnthropic === false ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_API_KEY='.$oldAnthropic);
+            putenv($oldOpenAi === false ? 'OPENAI_API_KEY' : 'OPENAI_API_KEY='.$oldOpenAi);
+        }
+    }
+
+    public function test_runtime_switch_from_anthropic_to_gemini_uses_only_gemini_credentials(): void
+    {
+        file_put_contents($this->tempDirectory.'/.haocode/settings.json', json_encode([
+            'active_provider' => 'anthropic-main',
+            'provider' => [
+                'anthropic-main' => [
+                    'type' => 'anthropic',
+                    'api_key' => 'configured-anthropic-key',
+                    'api_base_url' => 'https://api.anthropic.com',
+                    'model' => 'claude-sonnet-4-6',
+                ],
+                'gemini-main' => [
+                    'type' => 'gemini',
+                    'api_key' => 'configured-gemini-key',
+                    'model' => 'gemini-2.5-flash',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $request = [];
+        $fixture = (string) file_get_contents(
+            dirname(__DIR__).'/fixtures/provider-matrix/sse/gemini-text-only.sse',
+        );
+        $client = new StreamingClient(
+            apiKey: 'fallback-key',
+            model: 'claude-sonnet-4-6',
+            httpClient: new MockHttpClient(function (string $method, string $url, array $options) use (&$request, $fixture): MockResponse {
+                $request = ['method' => $method, 'url' => $url, 'headers' => $options['headers'] ?? []];
+
+                return new MockResponse($fixture, ['http_code' => 200]);
+            }),
+        );
+        $run = SdkRunFactory::create(
+            new HaoCodeConfig(cwd: $this->tempDirectory),
+            SdkRuntime::app(AgentLoopFactory::class),
+            $client,
+        );
+        try {
+            $settings = $run->loop->getRunContext()?->settings;
+            $this->assertNotNull($settings);
+            $settings->set('active_provider', 'gemini-main');
+
+            $this->assertSame('hi', $run->loop->run('hello'));
+            $this->assertSame(
+                'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+                $request['url'],
+            );
+            $this->assertSame('configured-gemini-key', $this->headerValue($request['headers'], 'x-goog-api-key'));
+            $this->assertStringNotContainsString('configured-anthropic-key', json_encode($request, JSON_THROW_ON_ERROR));
+        } finally {
+            $run->close();
+        }
+    }
+
     /** @param list<string> $headers */
     private function headerValue(array $headers, string $name): ?string
     {

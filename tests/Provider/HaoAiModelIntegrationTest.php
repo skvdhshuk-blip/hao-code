@@ -21,6 +21,7 @@ final class HaoAiModelIntegrationTest extends TestCase
         yield ['anthropic', 'anthropic'];
         yield ['openai', 'openai-responses'];
         yield ['openai_chat', 'openai-chat'];
+        yield ['gemini', 'gemini'];
     }
 
     #[DataProvider('protocols')]
@@ -53,12 +54,13 @@ final class HaoAiModelIntegrationTest extends TestCase
         self::assertSame(['tool_start', 'tool_end'], array_values(array_intersect(
             array_column($events, 'type'), ['tool_start', 'tool_end'],
         )));
-        $history = $requests[1]['messages'] ?? $requests[1]['input'];
+        $history = $requests[1]['messages'] ?? $requests[1]['input'] ?? $requests[1]['contents'];
         $last = end($history);
         [$id, $text] = match ($provider) {
             'anthropic' => [$last['content'][0]['tool_use_id'], $last['content'][0]['content']],
             'openai' => [$last['call_id'], $last['output']],
             'openai_chat' => [$last['tool_call_id'], $last['content']],
+            'gemini' => [$last['parts'][0]['functionResponse']['id'], $last['parts'][0]['functionResponse']['response']['result']],
         };
         self::assertSame('toolu_mt01', $id);
         self::assertSame('clock for Asia/Tokyo', $text);

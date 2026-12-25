@@ -19,6 +19,7 @@ final class ProviderEndpoint
         return match ($bucket) {
             'deepseek' => 'DEEPSEEK_API_KEY',
             'anthropic' => 'ANTHROPIC_API_KEY',
+            'gemini' => 'GEMINI_API_KEY',
             default => 'OPENAI_API_KEY',
         };
     }

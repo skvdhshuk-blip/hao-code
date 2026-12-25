@@ -1,0 +1,1 @@
+{"name":"gemini-http-500","provider":"gemini","kind":"http_error","http_status":500,"expected_error_type":"server_error","expected_message":"Gemini server error"}

@@ -12,10 +12,10 @@ use PHPUnit\Framework\TestCase;
 
 final class ProviderCapabilityRegistryTest extends TestCase
 {
-    public function test_default_matrix_contains_exactly_the_three_runtime_providers(): void
+    public function test_default_matrix_contains_exactly_the_runtime_providers(): void
     {
         $this->assertSame(
-            ['anthropic', 'openai', 'openai_chat'],
+            ['anthropic', 'gemini', 'openai', 'openai_chat'],
             ProviderCapabilityRegistry::defaults()->types(),
         );
     }
@@ -50,6 +50,7 @@ final class ProviderCapabilityRegistryTest extends TestCase
         yield 'anthropic' => ['anthropic', 'claude-sonnet-4-6', 'https://api.anthropic.com'];
         yield 'openai responses' => ['openai', 'gpt-5.2', 'https://api.openai.com'];
         yield 'openai chat' => ['openai_chat', 'deepseek-reasoner', 'https://api.deepseek.com'];
+        yield 'gemini' => ['gemini', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com'];
     }
 
     #[DataProvider('thinkingModelCases')]
@@ -75,6 +76,7 @@ final class ProviderCapabilityRegistryTest extends TestCase
         yield 'responses' => ['openai', 'gpt-5.2', 'https://api.openai.com'];
         yield 'chat' => ['openai_chat', 'deepseek-reasoner', 'https://api.deepseek.com'];
         yield 'deepseek v4 flash' => ['openai_chat', 'deepseek-v4-flash', 'https://api.deepseek.com'];
+        yield 'gemini 2.5 flash' => ['gemini', 'gemini-2.5-flash', 'https://generativelanguage.googleapis.com'];
     }
 
     public function test_unmatched_custom_model_remains_unknown_instead_of_being_rejected(): void
@@ -120,6 +122,7 @@ final class ProviderCapabilityRegistryTest extends TestCase
     {
         yield 'responses' => ['openai'];
         yield 'chat' => ['openai_chat'];
+        yield 'gemini' => ['gemini'];
     }
 
     public function test_serialized_manifest_retains_all_three_resolution_levels(): void

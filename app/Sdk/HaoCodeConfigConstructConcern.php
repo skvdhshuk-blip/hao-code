@@ -30,10 +30,11 @@ trait HaoCodeConfigConstructConcern
         ?string $baseUrl = null,
         /**
          * Provider wire format: 'anthropic' (default), 'openai' (Responses
-         * API), 'deepseek' (official Flash or Pro), or 'openai_chat'
-         * (Chat Completions for compatible gateways). OpenAI
-         * providers require an explicit model or one configured on the
-         * selected provider entry. Unknown non-empty values throw at
+         * API), 'deepseek' (official Flash or Pro), 'openai_chat'
+         * (Chat Completions for compatible gateways), or 'gemini' (native
+         * Google Gemini REST API). Non-Anthropic providers (except the
+         * 'deepseek' preset) require an explicit model or one configured on
+         * the selected provider entry. Unknown non-empty values throw at
          * construction time (fail closed — never silently map to Anthropic).
          *
          * @api

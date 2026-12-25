@@ -1,0 +1,1 @@
+{"name":"gemini-http-401","provider":"gemini","kind":"http_error","http_status":401,"expected_error_type":"invalid_api_key","expected_message":"invalid Gemini credential"}

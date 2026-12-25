@@ -9,12 +9,12 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 /**
  * Public-facing streaming entry point.
  *
- * Historically this class owned the Anthropic Messages API wire logic
+ * historically this class owned the Anthropic Messages API wire logic
  * directly. It is now a thin dispatcher that selects the concrete
  * {@see LlmProvider} implementation based on the active provider's
- * "type" field in settings ("anthropic" or "openai"), resolved at the
- * start of each turn so runtime /provider switches take effect
- * immediately.
+ * "type" field in settings ("anthropic", "openai", "openai_chat", or
+ * "gemini"), resolved at the start of each turn so runtime /provider
+ * switches take effect immediately.
  *
  * The public surface (`streamMessages`, `getLastRateLimitHeaders`) is
  * preserved so QueryEngine, SessionTitleService, and existing tests
@@ -25,6 +25,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
     private AnthropicProvider $anthropic;
     private OpenAiProvider $openai;
     private OpenAiChatProvider $openaiChat;
+    private GeminiProvider $gemini;
     private ProviderRegistry $providerRegistry;
     private ?SettingsManager $settingsManager;
     private string $defaultProviderType;
@@ -52,6 +53,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
         string $providerType = 'anthropic',
         bool $oauthBearer = false,
         array $headers = [],
+        ?GeminiProvider $geminiProvider = null,
     ) {
         $this->connectionConfig = [
             'apiKey' => $apiKey,
@@ -73,6 +75,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
         $isAnthropicSelected = $this->defaultProviderType === 'anthropic';
         $isOpenAiSelected = $this->defaultProviderType === 'openai';
         $isOpenAiChatSelected = $this->defaultProviderType === 'openai_chat';
+        $isGeminiSelected = $this->defaultProviderType === \HaoCode\Services\Settings\ProviderType::GEMINI;
         $this->anthropic = $anthropicProvider ?? new AnthropicProvider(
             apiKey: $isAnthropicSelected ? $apiKey : '',
             model: $model,
@@ -98,7 +101,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
         $this->openai = $openAiProvider ?? new OpenAiProvider(
             apiKey: $isOpenAiSelected ? $apiKey : '',
             model: $model,
-            baseUrl: $isAnthropicSelected ? 'https://api.openai.com' : $baseUrl,
+            baseUrl: ($isAnthropicSelected || $isGeminiSelected) ? 'https://api.openai.com' : $baseUrl,
             maxTokens: $maxTokens,
             thinkingEnabled: $thinkingEnabled,
             thinkingBudget: $thinkingBudget,
@@ -113,7 +116,24 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
         $this->openaiChat = $openAiChatProvider ?? new OpenAiChatProvider(
             apiKey: $isOpenAiChatSelected ? $apiKey : '',
             model: $model,
-            baseUrl: $isAnthropicSelected ? 'https://api.openai.com' : $baseUrl,
+            baseUrl: ($isAnthropicSelected || $isGeminiSelected) ? 'https://api.openai.com' : $baseUrl,
+            maxTokens: $maxTokens,
+            thinkingEnabled: $thinkingEnabled,
+            thinkingBudget: $thinkingBudget,
+            httpClient: $httpClient,
+            settingsManager: $settingsManager,
+            idleTimeoutSeconds: $idleTimeoutSeconds,
+            streamPollTimeoutSeconds: $streamPollTimeoutSeconds,
+            timeProvider: $timeProvider,
+            headers: $this->connectionConfig['headers'],
+        );
+
+        $this->gemini = $geminiProvider ?? new GeminiProvider(
+            apiKey: $isGeminiSelected ? $apiKey : '',
+            model: $model,
+            baseUrl: $isGeminiSelected && rtrim($baseUrl, '/') !== 'https://api.anthropic.com'
+                ? $baseUrl
+                : GeminiProvider::DEFAULT_BASE_URL,
             maxTokens: $maxTokens,
             thinkingEnabled: $thinkingEnabled,
             thinkingBudget: $thinkingBudget,
@@ -178,6 +198,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
         $client->anthropic = $this->anthropic->withSettingsManager($settingsManager);
         $client->openai = $this->openai->withSettingsManager($settingsManager);
         $client->openaiChat = $this->openaiChat->withSettingsManager($settingsManager);
+        $client->gemini = $this->gemini->withSettingsManager($settingsManager);
         $client->rebuildProviderRegistry();
         $client->lastUsed = null;
 
@@ -197,6 +218,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
             \HaoCode\Services\Settings\ProviderType::ANTHROPIC => $client->anthropic = $this->anthropic->withApiKey($apiKey),
             \HaoCode\Services\Settings\ProviderType::OPENAI => $client->openai = $this->openai->withApiKey($apiKey),
             \HaoCode\Services\Settings\ProviderType::OPENAI_CHAT => $client->openaiChat = $this->openaiChat->withApiKey($apiKey),
+            \HaoCode\Services\Settings\ProviderType::GEMINI => $client->gemini = $this->gemini->withApiKey($apiKey),
         };
         $client->rebuildProviderRegistry();
         $client->lastUsed = null;
@@ -239,6 +261,7 @@ class StreamingClient implements ApiKeyAwareProvider, ForkSafeProvider, Settings
             \HaoCode\Services\Settings\ProviderType::ANTHROPIC => $this->anthropic,
             \HaoCode\Services\Settings\ProviderType::OPENAI => $this->openai,
             \HaoCode\Services\Settings\ProviderType::OPENAI_CHAT => $this->openaiChat,
+            \HaoCode\Services\Settings\ProviderType::GEMINI => $this->gemini,
         ]);
     }
 }

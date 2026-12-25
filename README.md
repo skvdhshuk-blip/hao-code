@@ -231,9 +231,10 @@ $config = new HaoCodeConfig(
 
 If no explicit config is provided, the SDK reads environment and settings
 values such as `ANTHROPIC_API_KEY`, `HAOCODE_MODEL`, `HAOCODE_API_BASE_URL`, and
-`HAOCODE_MAX_TOKENS`. For `openai` and `openai_chat` gateways, provide a
-model and set `OPENAI_API_KEY` or supply the matching provider credentials.
-The official DeepSeek endpoint uses its own key.
+`HAOCODE_MAX_TOKENS`. For `openai`, `openai_chat`, and `gemini`, provide a
+model and set the matching key (`OPENAI_API_KEY` or `GEMINI_API_KEY`) or supply
+the matching provider credentials. The official DeepSeek endpoint uses its own
+key.
 
 ### Official DeepSeek
 
@@ -258,8 +259,8 @@ and [credential and thinking settings](docs/SDK.md#official-deepseek).
 
 ### Provider validation
 
-`providerType` accepts `anthropic`, `openai`, `openai_chat`, the `deepseek` preset,
-and documented aliases such as `openai_responses` and `chat_completions`.
+`providerType` accepts `anthropic`, `openai`, `openai_chat`, `gemini`, the `deepseek` preset,
+and documented aliases such as `openai_responses`, `chat_completions`, `google`, and `google_gemini`.
 Unknown non-empty values throw at construction.
 
 Before it constructs a provider, sandbox, or MCP connection, the SDK preflights

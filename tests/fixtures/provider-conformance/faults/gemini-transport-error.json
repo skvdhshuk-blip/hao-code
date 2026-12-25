@@ -1,0 +1,1 @@
+{"name":"gemini-transport-error","provider":"gemini","kind":"transport_error","expected_error_type":"transport_error","expected_message":"connection reset during stream"}

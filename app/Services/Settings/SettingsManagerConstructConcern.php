@@ -72,7 +72,11 @@ trait SettingsManagerConstructConcern
             $providerConfig['api_base_url'] ?? null,
             $legacyAllowed ? ($settings['api_base_url'] ?? null) : null,
             $legacyAllowed ? $this->runtimeDefault('api_base_url') : null,
-        ) ?? ($legacyAllowed ? self::DEFAULT_BASE_URL : 'https://api.openai.com');
+        ) ?? match ($providerType) {
+            ProviderType::ANTHROPIC => self::DEFAULT_BASE_URL,
+            ProviderType::GEMINI => \HaoAi\Provider\GeminiProvider::DEFAULT_BASE_URL,
+            default => 'https://api.openai.com',
+        };
         $bucket = ProviderEndpoint::credentialBucket($providerType, $baseUrl);
         if ($providerConfig !== null && $providerType === ProviderType::OPENAI_CHAT
             && DeepSeek::isOfficial($providerConfig['api_base_url']) !== ($bucket === 'deepseek')) {

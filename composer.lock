@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "52c147146cd49cad6353282699706498",
+    "content-hash": "1f77c79a3f39c77c1e6a8975bb85020e",
     "packages": [
         {
             "name": "brick/math",
@@ -1388,16 +1388,16 @@
         },
         {
             "name": "sk-wang/hao-ai",
-            "version": "v0.2.3",
+            "version": "v0.2.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/skvdhshuk-blip/hao-ai.git",
-                "reference": "e33baf81a2b3d47863914bf713d7fc2462be24c7"
+                "reference": "a21d482910e8a06d4d039ed41469e05333b47e6c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-ai/zipball/e33baf81a2b3d47863914bf713d7fc2462be24c7",
-                "reference": "e33baf81a2b3d47863914bf713d7fc2462be24c7",
+                "url": "https://api.github.com/repos/skvdhshuk-blip/hao-ai/zipball/a21d482910e8a06d4d039ed41469e05333b47e6c",
+                "reference": "a21d482910e8a06d4d039ed41469e05333b47e6c",
                 "shasum": ""
             },
             "require": {
@@ -1422,9 +1422,10 @@
             "license": [
                 "MIT"
             ],
-            "description": "Streaming model client for Anthropic, OpenAI Responses and Chat Completions in PHP.",
+            "description": "Streaming model client for Anthropic, OpenAI Responses, Chat Completions, and Google Gemini in PHP.",
             "homepage": "https://github.com/skvdhshuk-blip/hao-ai",
             "keywords": [
+                "Gemini",
                 "ai",
                 "anthropic",
                 "llm",
@@ -1435,7 +1436,7 @@
                 "issues": "https://github.com/skvdhshuk-blip/hao-ai/issues",
                 "source": "https://github.com/skvdhshuk-blip/hao-ai"
             },
-            "time": "2026-12-17T16:33:22+00:00"
+            "time": "2026-12-25T14:45:10+00:00"
         },
         {
             "name": "swaggest/json-diff",

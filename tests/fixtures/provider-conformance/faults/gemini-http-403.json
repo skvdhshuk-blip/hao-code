@@ -1,0 +1,1 @@
+{"name":"gemini-http-403","provider":"gemini","kind":"http_error","http_status":403,"expected_error_type":"permission_denied","expected_message":"Gemini permission denied"}

@@ -590,20 +590,20 @@ $config = new HaoCodeConfig(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `apiKey` | `?string` | `null` | Explicit key, matching provider settings or the selected service’s environment key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `DEEPSEEK_API_KEY`) |
-| `model` | `?string` | `null` | Model ID. Anthropic uses the configured Claude default, official DeepSeek uses `deepseek-flash`, and OpenAI gateways require an explicit or configured model |
-| `baseUrl` | `?string` | `null` | API endpoint URL (for proxies, custom endpoints) |
+| `apiKey` | `?string` | `null` | Explicit key, matching provider settings or the selected service’s environment key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` or `GEMINI_API_KEY`) |
+| `model` | `?string` | `null` | Model ID. Anthropic uses the configured Claude default, official DeepSeek uses `deepseek-flash`, and OpenAI / Gemini providers require an explicit or configured model |
+| `baseUrl` | `?string` | `null` | API endpoint URL (for proxies, custom endpoints). Defaults to `https://generativelanguage.googleapis.com` for `gemini` |
 | `maxTokens` | `?int` | `null` | Maximum output tokens per response |
-| `providerType` | `?string` | `null` | `anthropic`, `openai`, `openai_chat`, or the `deepseek` preset (aliases: `openai_responses` / `responses` → `openai`; `openai_chat_completions` / `chat_completions` → `openai_chat`). **Unknown non-empty values throw at construction** — they never silently map to Anthropic |
+| `providerType` | `?string` | `null` | `anthropic`, `openai`, `openai_chat`, `gemini`, or the `deepseek` preset (aliases: `openai_responses` / `responses` → `openai`; `openai_chat_completions` / `chat_completions` → `openai_chat`; `google` / `google_gemini` → `gemini`). **Unknown non-empty values throw at construction** — they never silently map to Anthropic |
 | `oauthBearer` | `?bool` | `null` | When `true`, treat `apiKey` as an Anthropic OAuth access token: it is sent as `Authorization: Bearer <token>` with the `oauth-2025-04-20` beta flag (merged with the prompt-caching flag) instead of the `x-api-key` header. `null`/`false` keeps the default `x-api-key` behaviour. Anthropic provider only |
-| `headers` | `array<string, string>` | `[]` | Extra HTTP request headers merged into every provider request (e.g. GitHub Copilot's `Editor-Version` / `Copilot-Integration-Id`). A custom value overrides the provider's hardcoded header of the same name (case-insensitive), except `Authorization` / `x-api-key`, which always stay under the SDK's authentication logic. Invalid entries (non-string keys/values, invalid header names, CR/LF) are filtered out |
+| `headers` | `array<string, string>` | `[]` | Extra HTTP request headers merged into every provider request (e.g. GitHub Copilot's `Editor-Version` / `Copilot-Integration-Id`). A custom value overrides the provider's hardcoded header of the same name (case-insensitive), except `Authorization` / `x-api-key` / `x-goog-api-key`, which always stay under the SDK's authentication logic. Invalid entries (non-string keys/values, invalid header names, CR/LF) are filtered out |
 
 When any of these are set, the SDK creates a run-scoped provider. Explicit
 values override active settings; unspecified connection values come only from
 the selected provider and the matching vendor environment. Credentials and
 models are resolved as one connection, so switching wire formats cannot reuse
 another vendor's active key or model.
-Selecting `openai` or `openai_chat` without a model fails before request
+Selecting `openai`, `openai_chat`, or `gemini` without a model fails before request
 creation. This prevents a Claude default model ID from crossing provider
 boundaries.
 
@@ -621,8 +621,8 @@ as `AskUserQuestion`. The same guard revalidates every runtime setting mutation
 and every provider request; a rejected mutation restores all previous settings.
 An unmatched model or custom endpoint remains `unknown` and is allowed, so a
 newly released model is not rejected by a stale catalog. `oauthBearer: true`
-with `openai` or `openai_chat` is explicitly unsupported and fails before
-provider I/O.
+with `openai`, `openai_chat`, or `gemini` is explicitly unsupported and fails
+before provider I/O.
 
 The runtime `Config` tool switches `active_provider` as one connection identity.
 Provider type, API key, model, base URL, and token limits are resolved from the

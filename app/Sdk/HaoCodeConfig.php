@@ -84,7 +84,7 @@ class HaoCodeConfig
      *
      * Each provider merges this map into its hardcoded request headers; a
      * custom value wins over the hardcoded default for the same header name
-     * (matched case-insensitively), except `Authorization` / `x-api-key`,
+     * (matched case-insensitively), except `Authorization` / `x-api-key` / `x-goog-api-key`,
      * which always stay under the provider's authentication logic. Entries
      * with non-string keys/values, invalid header names, or CR/LF characters
      * are filtered out.
@@ -96,7 +96,7 @@ class HaoCodeConfig
     public readonly array $headers;
 
     /**
-     * Provider wire format: 'anthropic', 'openai', or 'openai_chat'.
+     * Provider wire format: 'anthropic', 'openai', 'openai_chat', or 'gemini'.
      * The 'deepseek' preset resolves to 'openai_chat' and the official URL.
      * null means "use settings defaults". Normalized at construction.
      *
