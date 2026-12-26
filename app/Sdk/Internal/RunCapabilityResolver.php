@@ -10,7 +10,6 @@ use HaoCode\Services\Api\Capability\ProviderCapabilityRegistry;
 use HaoCode\Services\Permissions\PermissionMode;
 use HaoCode\Services\Settings\ResolvedProviderConfig;
 use HaoCode\Sdk\Sandbox\SandboxManager;
-use HaoCode\Sdk\Sandbox\SandboxRuntime;
 use HaoCode\Sdk\Sandbox\SandboxToolPolicy;
 
 /**
@@ -131,8 +130,7 @@ final class RunCapabilityResolver
                 continue;
             }
             $custom[$name] = $filter === null || $filter($name);
-            if ($config->sandbox !== null
-                && in_array($name, SandboxRuntime::RESERVED_TOOL_NAMES, true)) {
+            if ($config->sandbox !== null && SandboxToolPolicy::isReplacement($name)) {
                 $sandboxConflicts[] = "Custom tool {$name} conflicts with a sandbox replacement tool.";
             }
         }
@@ -142,6 +140,13 @@ final class RunCapabilityResolver
             if ($name === '*' || isset($denied[$name])) {
                 continue;
             }
+            if ($config->sandbox !== null) {
+                $reason = SandboxToolPolicy::unavailableReason($name, $config->sandbox);
+                if ($reason !== null) {
+                    $sandboxConflicts[] = $reason;
+                    continue;
+                }
+            }
             if ($filter === null || $filter($name)) {
                 $effective[$name] = true;
             }
@@ -149,19 +154,6 @@ final class RunCapabilityResolver
         foreach ($custom as $name => $enabled) {
             if ($enabled) {
                 $effective[$name] = true;
-            }
-        }
-
-        if ($config->sandbox !== null) {
-            foreach (SandboxToolPolicy::hostOnlyToolNames() as $name) {
-                if (in_array($name, $allowed, true) && ! isset($denied[$name])) {
-                    $sandboxConflicts[] = "Tool {$name} is host-only and cannot run while sandbox mode is active.";
-                }
-            }
-            if (in_array('Bash', $allowed, true)
-                && ! isset($denied['Bash'])
-                && ! $config->sandbox->enablesBash()) {
-                $sandboxConflicts[] = "Tool Bash requires sandbox mode \"full\"; current mode is \"{$config->sandbox->mode}\".";
             }
         }
 

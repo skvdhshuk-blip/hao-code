@@ -77,24 +77,35 @@ class RunSpecTest extends TestCase
             webfetchMaxBytes: 123456,
             contextPreset: 'generic',
             allowCwdOverride: true,
+            goal: 'Check the response',
+            goalVerificationRounds: 2,
+            goalReminder: ['recapEvery' => 3],
+            planExitPolicy: 'auto',
+            goalVerifier: static fn (string $goal, string $answer): bool => $answer !== '',
+            contextWindow: 131_072,
+            mcpServers: ['demo' => ['transport' => 'stdio', 'command' => PHP_BINARY]],
         );
 
         $legacy = RunSpec::fromConfig($config);
         $modern = RunSpec::fromAgent(
             Agent::fromConfig($config),
-            RunOptions::fromConfig($config),
+            RunOptions::fromConfig($config)->withCwd(sys_get_temp_dir()),
         );
 
-        $this->assertEquals($modern->agent, $legacy->agent);
-        $this->assertEquals($modern->options, $legacy->options);
+        $this->assertSame($config, $legacy->config);
+        $constructor = new \ReflectionMethod(HaoCodeConfig::class, '__construct');
+        foreach ($constructor->getParameters() as $parameter) {
+            $name = $parameter->getName();
+            $this->assertNotSame(
+                $parameter->getDefaultValue(),
+                $config->{$name},
+                "Set a non-default value for {$name} in the round-trip fixture so omissions are detectable.",
+            );
+            $this->assertSame($config->{$name}, $modern->config->{$name}, "The Agent + RunOptions conversion lost {$name}.");
+        }
         $this->assertEquals($modern->limits, $legacy->limits);
         $this->assertSame(17, $legacy->limits->maxTurns);
         $this->assertSame(1.25, $legacy->limits->maxBudgetUsd);
-        $this->assertSame('generic', $legacy->agent->contextPreset);
-        $this->assertEquals($config, $legacy->options->toConfig($legacy->agent));
-        $this->assertTrue(
-            $legacy->options->withCwd(sys_get_temp_dir())->toConfig($legacy->agent)->allowCwdOverride,
-        );
     }
 
     public function test_run_options_override_only_run_scoped_values(): void
@@ -114,10 +125,10 @@ class RunSpecTest extends TestCase
 
         $spec = RunSpec::fromAgent($agent, $options);
 
-        $this->assertSame(9, $spec->agent->maxTurns);
-        $this->assertTrue($spec->options->effectiveEphemeral($spec->agent));
-        $this->assertSame(0.5, $spec->options->maxBudgetUsd);
-        $this->assertSame(['type' => 'string'], $spec->options->responseSchema);
+        $this->assertSame(9, $spec->config->maxTurns);
+        $this->assertTrue($spec->config->ephemeral);
+        $this->assertSame(0.5, $spec->config->maxBudgetUsd);
+        $this->assertSame(['type' => 'string'], $spec->config->responseSchema);
     }
 
     public function test_runtime_default_changes_only_affect_contexts_created_after_the_change(): void

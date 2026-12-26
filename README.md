@@ -1,6 +1,6 @@
 # hao-code
 
-A framework-free PHP Agent SDK for Anthropic, OpenAI Responses, and OpenAI Chat Completions-compatible APIs.
+A framework-free PHP Agent SDK for Anthropic, OpenAI Responses, OpenAI Chat Completions-compatible APIs, and Google Gemini.
 
 `hao-code` lets PHP applications embed an AI coding agent with tools, skills,
 streaming output, multi-turn sessions, structured JSON results, durable human
@@ -178,7 +178,7 @@ parent report.
 | Area | Capability |
 | --- | --- |
 | Agent execution | One-shot queries, streaming responses, multi-turn conversations, session resume, durable human approval |
-| Providers | Anthropic, OpenAI Responses API, OpenAI Chat Completions-compatible gateways |
+| Providers | Anthropic, OpenAI Responses API, OpenAI Chat Completions-compatible gateways, Google Gemini, and a DeepSeek preset |
 | Tools | Built-in file, search, patch, shell, web, MCP, task, team, memory, and planning tools, plus custom PHP tools |
 | Sandbox | Local workspace, OS-native isolation, optional Tokimo runners, Alibaba Cloud AgentRun, or Floo for sandbox-scoped file and shell tools |
 | Skills | Prompt-packaged domain guidance through `SdkSkill` |
@@ -228,6 +228,9 @@ $config = new HaoCodeConfig(
     disallowedTools: ['Bash'],
 );
 ```
+
+Set `contextWindow` on `HaoCodeConfig` to override the model's context window
+for one run. The resolved value is available as `$result->contextWindow`.
 
 If no explicit config is provided, the SDK reads environment and settings
 values such as `ANTHROPIC_API_KEY`, `HAOCODE_MODEL`, `HAOCODE_API_BASE_URL`, and
@@ -751,6 +754,10 @@ Define MCP servers in `<cwd>/.haocode/settings.json` (or globally in
 }
 ```
 
+For a single run, pass the same server map to `new HaoCodeConfig(mcpServers: $servers)`.
+Keys are server names such as `context7`. Inline entries take precedence over project
+and global settings without writing a settings file.
+
 Enable the discovered, normalized tool names explicitly for the SDK run:
 
 ```php
@@ -767,8 +774,9 @@ Hao Code connects only when the run allows MCP tools, registers them for that
 run, and disconnects when the run closes. Stdio servers inherit only basic
 process-launch variables such as `PATH` and `HOME`; pass required credentials
 through that server's explicit `env` map instead of relying on host inheritance.
-When a sandbox is active, `allowedTools: ['*']` does not enable host-side MCP
-servers; list the required `mcp__...` tools explicitly.
+In a sandbox, `*` never grants host-side MCP tools. For example,
+`allowedTools: ['*', 'mcp__context7__query_docs']` grants only that MCP tool.
+List the required MCP tools again when resuming an interrupt.
 
 For direct MCP host integrations, call `McpConnectionManager::poll()` during
 idle time (or make the next MCP request) so stdio notifications and reverse

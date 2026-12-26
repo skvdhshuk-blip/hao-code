@@ -20,7 +20,6 @@ use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Sdk\Internal\RunCapabilityGuard;
 use HaoCode\Sdk\Internal\RunCapabilityResolver;
 use HaoCode\Sdk\Internal\RunSpec;
-use HaoCode\Sdk\Internal\LegacyHaoCodeConfigAdapter;
 use HaoCode\Sdk\Internal\RunBootstrap;
 use HaoCode\Sdk\Internal\RuntimeDefaults;
 use HaoCode\Sdk\Sandbox\SandboxManager;
@@ -33,20 +32,7 @@ use HaoCode\Tools\WebFetch\WebFetchTool;
 trait SdkRunFactoryStageResumeSnapshotConcern
 {
 
-    /**
-     * Internal adaptation point between the modern Agent/RunOptions pair and
-     * the legacy HaoCodeConfig-based run assembly.
-     *
-     * Both {@see Runner} (single runs) and {@see Conversation} (multi-turn
-     * sessions) route through this method so there is exactly one place that
-     * turns an agent definition into a running AgentLoop. It intentionally
-     * lives here — not on AgentLoopFactory — because run assembly needs
-     * SDK-layer concerns (credential pools, sandbox, MCP tools, budget
-     * thresholds, abort wiring) while AgentLoopFactory stays an SDK-agnostic
-     * service-layer primitive shared with sub-agents and skill forks.
-     *
-     * @internal
-     */
+    /** Adapt reusable agent definitions for the shared SDK run assembly. @internal */
     public static function createFromAgent(
         Agent $agent,
         ?RunOptions $options,
@@ -104,7 +90,7 @@ trait SdkRunFactoryStageResumeSnapshotConcern
         $parentToolRegistry = $bootstrap->parentToolRegistry;
         $usageAccumulator = $bootstrap->usageAccumulator;
         $parentRunContext = $bootstrap->parentRunContext;
-        $config = $spec->options->toConfig($spec->agent);
+        $config = $spec->config;
         $limits = $spec->limits;
         // When a parent LlmProvider is injected (AgentAsTool composition), the
         // child's own apiKey may be empty — credentials live on the provider.

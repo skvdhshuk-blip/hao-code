@@ -4,9 +4,12 @@ namespace Tests\Unit;
 
 use HaoCode\Services\Memory\SessionMemory;
 use HaoCode\Services\Memory\TieredSummarizer;
+use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Tools\Memory\MemoryReadTool;
 use HaoCode\Tools\ToolUseContext;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 /**
  * Comprehensive tests for the tiered memory framework.
@@ -84,6 +87,68 @@ class TieredMemoryTest extends TestCase
                 $_SERVER['ANTHROPIC_API_KEY'] = $original;
             }
         }
+    }
+
+    public function test_memory_chat_keeps_the_gateway_path_and_falls_back_only_for_the_failed_tier(): void
+    {
+        $settings = $this->summarySettings('openai_chat');
+        $settings->set('api_base_url', 'https://gateway.test/proxy/v1/');
+        $settings->set('headers', ['X-Client' => 'memory', 'Authorization' => 'ignored']);
+        $responses = [
+            new MockResponse('{"choices":[{"message":{"content":"Short."}}]}'),
+            new MockResponse('{"error":"unavailable"}', ['http_code' => 503]),
+        ];
+        $client = new MockHttpClient($responses);
+        $summary = (new TieredSummarizer($client, $settings))->summarize('Original text.');
+
+        $this->assertSame('Short.', $summary['l0']);
+        $this->assertSame('Original text.', $summary['l1']);
+        foreach ($responses as $index => $response) {
+            $this->assertSame('https://gateway.test/proxy/v1/chat/completions', $response->getRequestUrl());
+            $options = $response->getRequestOptions();
+            $body = json_decode($options['body'], true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame([80, 600][$index], $body['max_tokens']);
+            $this->assertSame(0.3, $body['temperature']);
+            $this->assertEquals(30, $options['timeout']);
+            $this->assertSame(['X-Client: memory'], $options['normalized_headers']['x-client']);
+            $this->assertStringEndsWith('Bearer test-only', $options['normalized_headers']['authorization'][0]);
+        }
+    }
+
+    public function test_memory_summaries_use_visible_text_from_anthropic_and_gemini(): void
+    {
+        foreach ([
+            'anthropic' => '{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Summary"}]}',
+            'gemini' => '{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"},{"text":"Summary"}]}}]}',
+        ] as $provider => $body) {
+            $client = new MockHttpClient([new MockResponse($body), new MockResponse($body)]);
+            $summary = (new TieredSummarizer($client, $this->summarySettings($provider)))->summarize('Original text.');
+            $this->assertSame('Summary', $summary['l0'], $provider);
+            $this->assertSame('Summary', $summary['l1'], $provider);
+        }
+    }
+
+    public function test_unsupported_provider_and_missing_key_keep_memory_local(): void
+    {
+        $client = new MockHttpClient;
+        $withoutKey = $this->summarySettings('anthropic');
+        $withoutKey->set('api_key', '');
+        foreach ([$withoutKey, $this->summarySettings('openai')] as $settings) {
+            $summary = (new TieredSummarizer($client, $settings))->summarize('Private text.');
+            $this->assertSame('fallback', $summary['mode']);
+        }
+        $this->assertSame(0, $client->getRequestsCount());
+    }
+
+    private function summarySettings(string $provider): SettingsManager
+    {
+        $settings = new SettingsManager($this->tmpHome);
+        $settings->set('provider_type', $provider);
+        $settings->set('api_key', 'test-only');
+        $settings->set('model', 'test-model');
+        $settings->set('api_base_url', 'https://gateway.test');
+
+        return $settings;
     }
 
     public function test_summarizer_handles_empty_content(): void

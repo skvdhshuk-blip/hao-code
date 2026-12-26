@@ -16,15 +16,19 @@ final class SandboxRuntime
     /** @internal */
     public function tools(): array
     {
-        $tools = [
-            new Tools\SandboxReadTool($this),
-            new Tools\SandboxWriteTool($this),
-            new Tools\SandboxGlobTool($this),
-            new Tools\SandboxGrepTool($this),
-        ];
-
-        if ($this->config->enablesBash()) {
-            $tools[] = new Tools\SandboxBashTool($this);
+        $tools = [];
+        $builtins = SandboxToolPolicy::builtins();
+        foreach (self::RESERVED_TOOL_NAMES as $name) {
+            if (SandboxToolPolicy::unavailableReason($name, $this->config) !== null) {
+                continue;
+            }
+            $class = $builtins[$name]->replacementClass
+                ?? throw new \LogicException("Declare reserved tool '{$name}' with replace() in SandboxToolPolicy::builtins().");
+            $tool = new $class($this);
+            if ($tool->name() !== $name) {
+                throw new \LogicException("Sandbox replacement {$class} must be named '{$name}'.");
+            }
+            $tools[] = $tool;
         }
 
         return $tools;

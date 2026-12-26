@@ -25,34 +25,27 @@ trait HaoCodeQueryConcern
     {
         $config ??= new HaoCodeConfig(allowedTools: [], ephemeral: true);
 
-        // Redirect to resume/continue if configured
+        $conv = self::openConversation($config);
+        try {
+            return $conv->send($prompt, $config->images);
+        } catch (HumanInterruptException $e) {
+            $conv->preserveSandboxOnClose();
+            throw $e;
+        } finally {
+            $conv->close();
+        }
+    }
+
+    private static function openConversation(HaoCodeConfig $config): Conversation
+    {
         if ($config->sessionId !== null) {
-            $conv = self::resume($config->sessionId, $config);
-            try {
-                return $conv->send($prompt, $config->images);
-            } catch (HumanInterruptException $e) {
-                $conv->preserveSandboxOnClose();
-                throw $e;
-            } finally {
-                $conv->close();
-            }
+            return self::resume($config->sessionId, $config);
         }
         if ($config->continueSession) {
-            $conv = self::continueLatest($config->cwd, $config);
-            try {
-                return $conv->send($prompt, $config->images);
-            } catch (HumanInterruptException $e) {
-                $conv->preserveSandboxOnClose();
-                throw $e;
-            } finally {
-                $conv->close();
-            }
+            return self::continueLatest($config->cwd, $config);
         }
 
-        $agent = Agent::fromConfig($config);
-        $options = RunOptions::fromConfig($config);
-
-        return Runner::run($agent, $prompt, $options);
+        return self::conversation($config);
     }
 
     /**
@@ -70,24 +63,7 @@ trait HaoCodeQueryConcern
     {
         $config ??= new HaoCodeConfig(allowedTools: [], ephemeral: true);
 
-        // Redirect to conversation stream if resuming
-        if ($config->sessionId !== null) {
-            $conversation = self::resume($config->sessionId, $config);
-            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
-
-            return;
-        }
-        if ($config->continueSession) {
-            $conversation = self::continueLatest($config->cwd, $config);
-            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
-
-            return;
-        }
-
-        $agent = Agent::fromConfig($config);
-        $options = RunOptions::fromConfig($config);
-
-        yield from Runner::stream($agent, $prompt, $options);
+        yield from self::streamTemporaryConversation(self::openConversation($config), $prompt, $config->images);
     }
 
     /**
@@ -101,25 +77,9 @@ trait HaoCodeQueryConcern
     {
         $config ??= new HaoCodeConfig(allowedTools: [], ephemeral: true);
 
-        if ($config->sessionId !== null) {
-            $conversation = self::resume($config->sessionId, $config);
-            $conversation->attachRunSteer($steer);
-            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
-
-            return;
-        }
-        if ($config->continueSession) {
-            $conversation = self::continueLatest($config->cwd, $config);
-            $conversation->attachRunSteer($steer);
-            yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
-
-            return;
-        }
-
-        $agent = Agent::fromConfig($config);
-        $options = RunOptions::fromConfig($config)->withRunSteer($steer);
-
-        yield from Runner::stream($agent, $prompt, $options);
+        $conversation = self::openConversation($config);
+        $conversation->attachRunSteer($steer);
+        yield from self::streamTemporaryConversation($conversation, $prompt, $config->images);
     }
 
     /**

@@ -21,38 +21,30 @@ use Tests\TestCase;
 
 trait ConversationInternalsTestTestConversationDerivesAgentAndOptionsFromConfigConcern
 {
-    public function test_conversation_derives_agent_and_options_from_config(): void
+    public function test_conversation_applies_config_to_the_runtime(): void
     {
-        $loop = $this->createMock(AgentLoop::class);
-        $factory = $this->createMock(AgentLoopFactory::class);
-        $factory->method('createIsolated')->willReturn($loop);
-
         $config = new HaoCodeConfig(
             apiKey: 'test-key',
             model: 'claude-sonnet-4',
-            allowedTools: [],
             ephemeral: false,
             headers: ['Editor-Version' => 'vscode/1.96.0'],
         );
 
-        $conversation = new Conversation($config, $factory);
-
-        $agent = (new \ReflectionProperty(Conversation::class, 'agent'))->getValue($conversation);
-        $this->assertInstanceOf(Agent::class, $agent);
-        $this->assertSame('claude-sonnet-4', $agent->model);
-        $this->assertSame('test-key', $agent->apiKey);
-        $this->assertSame(['Editor-Version' => 'vscode/1.96.0'], $agent->headers);
-        $this->assertFalse($agent->ephemeral);
-
-        $options = (new \ReflectionProperty(Conversation::class, 'options'))->getValue($conversation);
-        $this->assertInstanceOf(RunOptions::class, $options);
-        $this->assertFalse($options->ephemeral);
+        $conversation = \HaoCode\Sdk\HaoCode::conversation($config);
+        try {
+            $loop = $conversation->getLoop();
+            $settings = $loop->getRunContext()->settings;
+            $this->assertSame($config->model, $settings->getModel());
+            $this->assertSame($config->apiKey, $settings->getApiKey());
+            $this->assertSame($config->headers, $settings->getHeaders());
+            $this->assertTrue($loop->getSessionManager()->isPersistenceEnabled());
+        } finally {
+            $conversation->close();
+        }
     }
 
     public function test_agent_options_round_trip_reproduces_the_legacy_config(): void
     {
-        // The createFromAgent path must rebuild the same config that
-        // SdkRunFactory::create() received before the refactor.
         $onText = static function (string $delta): void {};
 
         $config = new HaoCodeConfig(

@@ -92,7 +92,7 @@ trait ConversationStreamResumeInterruptConcern
                         $onToolStart,
                         $onToolComplete,
                         $onTurnStart,
-                        $this->options->onThinking,
+                        $this->config->onThinking,
                     );
                 },
                 terminalMessage: fn ($outcome): Message => Message::result(
@@ -104,10 +104,10 @@ trait ConversationStreamResumeInterruptConcern
                 ),
                 release: $release,
                 preserveInterrupt: fn () => $this->run->preserveSandboxOnClose(),
-                onText: $this->options->onText,
-                onToolStart: $this->options->onToolStart,
-                onToolComplete: $this->options->onToolComplete,
-                onTurnStart: $this->options->onTurnStart,
+                onText: $this->config->onText,
+                onToolStart: $this->config->onToolStart,
+                onToolComplete: $this->config->onToolComplete,
+                onTurnStart: $this->config->onTurnStart,
             );
 
             while (($message = $stream->nextMessage()) !== null) {
@@ -161,10 +161,8 @@ trait ConversationStreamResumeInterruptConcern
             ),
         ];
 
-        // Prefer the live run context (worktree / snapshot resume), then the
-        // session transcript, then the original RunOptions. Rebuilding only
-        // from agent+options can fall back to getcwd() and lose the original
-        // session working directory on the next send().
+        // Prefer the live worktree, then the persisted session directory.
+        // The original config alone may fall back to getcwd() on the next send().
         $liveCwd = $this->loop->getCurrentWorkingDirectory();
         $liveProject = $this->loop->getRunContext()?->projectDirectory;
         /** @var SessionManager $sessionManager */
@@ -172,10 +170,10 @@ trait ConversationStreamResumeInterruptConcern
         $sessionCwd = $sessionManager->getSessionCanonicalCwd($sessionId);
         $cwd = $liveCwd
             ?? ((is_string($sessionCwd) && $sessionCwd !== '') ? $sessionCwd : null)
-            ?? $this->options->cwd;
+            ?? $this->config->cwd;
         $projectDirectory = $liveProject
             ?? ((is_string($sessionCwd) && $sessionCwd !== '') ? $sessionCwd : null)
-            ?? $this->options->cwd;
+            ?? $this->config->cwd;
 
         $resumeSnapshot = array_filter(
             [

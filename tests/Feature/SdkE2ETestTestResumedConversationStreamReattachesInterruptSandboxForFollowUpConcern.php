@@ -29,6 +29,57 @@ use Tests\TestCase;
 trait SdkE2ETestTestResumedConversationStreamReattachesInterruptSandboxForFollowUpConcern
 {
 
+    public function test_sandbox_resume_wildcard_does_not_reauthorize_previous_host_mcp_tools(): void
+    {
+        $resumedTools = [];
+        $this->bootWithMock([
+            MockAnthropicSse::toolUseResponse('ask-to-resume', 'AskUserQuestion', [
+                'questions' => [[
+                    'question' => 'Continue?',
+                    'type' => 'multiple_choice',
+                    'options' => ['yes', 'no'],
+                    'required' => true,
+                ]],
+            ]),
+            static function (array $payload) use (&$resumedTools): MockResponse {
+                $resumedTools = array_column($payload['tools'], 'name');
+                return MockAnthropicSse::textResponse('Done.');
+            },
+        ]);
+        chdir($this->projectDir);
+        $started = $this->projectDir.'/mcp.started';
+        $servers = ['demo' => [
+            'transport' => 'stdio',
+            'command' => PHP_BINARY,
+            'args' => [dirname(__DIR__).'/fixtures/mcp-jsonl-probe-server.php'],
+            'env' => ['HAOCODE_MCP_STARTED_FILE' => $started],
+        ]];
+        try {
+            HaoCode::query('Ask to continue.', new HaoCodeConfig(
+                allowedTools: ['Read', 'AskUserQuestion', 'mcp__demo__echo_value'],
+                ephemeral: false,
+                enableAskUser: true,
+                sandbox: SandboxConfig::local(cleanup: 'always'),
+                mcpServers: $servers,
+            ));
+            $this->fail('Expected a durable interrupt.');
+        } catch (HumanInterruptException $e) {
+            $interrupt = $e->interrupt;
+        }
+        $this->assertFileExists($started);
+        unlink($started);
+
+        HaoCode::resumeInterrupt(
+            $interrupt->sessionId,
+            $interrupt->id,
+            [HumanDecision::respond('ask-to-resume', ['status' => 'answered', 'answers' => ['yes']])],
+            new HaoCodeConfig(allowedTools: ['*'], ephemeral: false, enableAskUser: true, mcpServers: $servers),
+        );
+
+        $this->assertFileDoesNotExist($started);
+        $this->assertEqualsCanonicalizing(['Read', 'AskUserQuestion'], $resumedTools);
+    }
+
     public function test_resumed_conversation_stream_reattaches_interrupt_sandbox_for_follow_up(): void
     {
         $this->bootWithMock([

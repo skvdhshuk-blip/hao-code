@@ -81,6 +81,8 @@ final class LegacyHaoCodeConfigAdapter
         Agent $agent,
         ?RunOptions $options = null,
         bool $allowCwdOverride = false,
+        ?int $contextWindow = null,
+        array $mcpServers = [],
     ): HaoCodeConfig
     {
         $options ??= new RunOptions;
@@ -139,6 +141,8 @@ final class LegacyHaoCodeConfigAdapter
             webfetchMaxBytes: $agent->webfetchMaxBytes,
             allowCwdOverride: $allowCwdOverride,
             contextPreset: $agent->contextPreset,
+            contextWindow: $contextWindow,
+            mcpServers: $mcpServers,
         );
     }
 }

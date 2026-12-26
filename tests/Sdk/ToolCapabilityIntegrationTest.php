@@ -4,6 +4,8 @@ namespace Tests\Sdk;
 
 use HaoCode\Sdk\HaoCodeConfig;
 use HaoCode\Sdk\Sandbox\SandboxConfig;
+use HaoCode\Sdk\Sandbox\SandboxToolPolicy;
+use HaoCode\Sdk\Sandbox\Tools\SandboxBashTool;
 use HaoCode\Sdk\Sandbox\Tools\SandboxGlobTool;
 use HaoCode\Sdk\Sandbox\Tools\SandboxGrepTool;
 use HaoCode\Sdk\Sandbox\Tools\SandboxReadTool;
@@ -128,6 +130,23 @@ class ToolCapabilityIntegrationTest extends TestCase
             $this->assertNull($registry->getTool('Bash'));
             $this->assertNull($registry->getTool('Edit'));
             $this->assertNull($registry->getTool('LSP'));
+        } finally {
+            $run->close();
+        }
+    }
+
+    public function test_full_sandbox_replaces_bash_and_excludes_all_host_only_tools(): void
+    {
+        $run = $this->createRun(new HaoCodeConfig(
+            apiKey: 'test-key',
+            allowedTools: ['*'],
+            sandbox: SandboxConfig::local(mode: 'full', cleanup: 'always'),
+        ));
+
+        try {
+            $tools = $run->loop->getToolManifest();
+            $this->assertSame(SandboxBashTool::class, $tools['Bash']['implementation']);
+            $this->assertSame([], array_intersect(SandboxToolPolicy::hostOnlyToolNames(), array_keys($tools)));
         } finally {
             $run->close();
         }

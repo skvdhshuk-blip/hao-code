@@ -2,6 +2,7 @@
 
 namespace HaoCode\Support\Runtime;
 
+use HaoCode\Sdk\Sandbox\SandboxToolPolicy;
 use HaoCode\Services\Agent\AgentLoopFactory;
 use HaoCode\Services\Agent\BackgroundAgentManager;
 use HaoCode\Services\Agent\CodingContextPreset;
@@ -31,42 +32,10 @@ use HaoCode\Services\Settings\SettingsManager;
 use HaoCode\Services\Telemetry\PhoenixTracer;
 use HaoCode\Support\Container\Container;
 use HaoCode\Tools\Agent\AgentTool;
-use HaoCode\Tools\Agent\SendMessageTool;
-use HaoCode\Tools\Bash\BashOutputTool;
-use HaoCode\Tools\Bash\BashTool;
-use HaoCode\Tools\Config\ConfigTool;
-use HaoCode\Tools\FileEdit\ApplyPatchTool;
-use HaoCode\Tools\FileEdit\FileEditTool;
-use HaoCode\Tools\FileRead\FileReadTool;
-use HaoCode\Tools\FileWrite\FileWriteTool;
-use HaoCode\Tools\Glob\GlobTool;
-use HaoCode\Tools\Grep\GrepTool;
-use HaoCode\Tools\Lsp\LspTool;
-use HaoCode\Tools\Memory\MemoryReadTool;
-use HaoCode\Tools\Notebook\NotebookEditTool;
-use HaoCode\Tools\PlanMode\EnterPlanModeTool;
-use HaoCode\Tools\PlanMode\ExitPlanModeTool;
 use HaoCode\Tools\Skill\SkillLoader;
-use HaoCode\Tools\Skill\SkillTool;
-use HaoCode\Tools\Sleep\SleepTool;
-use HaoCode\Tools\Task\TaskCreateTool;
-use HaoCode\Tools\Task\TaskGetTool;
-use HaoCode\Tools\Task\TaskListTool;
-use HaoCode\Tools\Task\TaskStopTool;
-use HaoCode\Tools\Task\TaskUpdateTool;
-use HaoCode\Tools\ToolSearch\ToolSearchTool;
 use HaoCode\Tools\Team\TeamCreateTool;
-use HaoCode\Tools\Team\TeamAwaitTool;
-use HaoCode\Tools\Team\TeamCollectTool;
-use HaoCode\Tools\Team\TeamDeleteTool;
-use HaoCode\Tools\Team\TeamListTool;
-use HaoCode\Tools\TodoWrite\TodoWriteTool;
 use HaoCode\Tools\ToolRegistry;
-use HaoCode\Tools\WebFetch\WebFetchTool;
 use HaoCode\Tools\WebSearch\Engine\EngineRegistry;
-use HaoCode\Tools\WebSearch\WebSearchTool;
-use HaoCode\Tools\Worktree\EnterWorktreeTool;
-use HaoCode\Tools\Worktree\ExitWorktreeTool;
 
 final class SdkRuntime
 {
@@ -372,47 +341,12 @@ final class SdkRuntime
             // this same registry as its explicit tool-set authority.
             $app->instance(ToolRegistry::class, $registry);
 
-            // CronCreate/List/Delete are intentionally not advertised here:
-            // the legacy JSON scheduler has no production execution driver.
-            // Keep the tool classes available for compatibility until a
-            // claim/execute/complete runtime contract is wired end to end.
-            foreach ([
-                BashTool::class,
-                BashOutputTool::class,
-                FileReadTool::class,
-                FileEditTool::class,
-                ApplyPatchTool::class,
-                FileWriteTool::class,
-                GlobTool::class,
-                GrepTool::class,
-                TodoWriteTool::class,
-                WebFetchTool::class,
-                WebSearchTool::class,
-                AgentTool::class,
-                SendMessageTool::class,
-                SkillTool::class,
-                LspTool::class,
-                NotebookEditTool::class,
-                EnterPlanModeTool::class,
-                ExitPlanModeTool::class,
-                ConfigTool::class,
-                EnterWorktreeTool::class,
-                ExitWorktreeTool::class,
-                TaskCreateTool::class,
-                TaskGetTool::class,
-                TaskListTool::class,
-                TaskUpdateTool::class,
-                TaskStopTool::class,
-                TeamCreateTool::class,
-                TeamAwaitTool::class,
-                TeamCollectTool::class,
-                TeamListTool::class,
-                TeamDeleteTool::class,
-                ToolSearchTool::class,
-                MemoryReadTool::class,
-                SleepTool::class,
-            ] as $toolClass) {
-                $registry->register($app->make($toolClass));
+            foreach (SandboxToolPolicy::builtins() as $name => $definition) {
+                $tool = $app->make($definition->hostClass);
+                if ($tool->name() !== $name) {
+                    throw new \LogicException("Tool {$definition->hostClass} must match its sandbox policy name '{$name}'.");
+                }
+                $registry->register($tool);
             }
 
             return $registry;

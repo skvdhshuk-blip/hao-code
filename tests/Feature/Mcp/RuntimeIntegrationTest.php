@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Mcp;
 
+use HaoCode\Sdk\HaoCode;
 use HaoCode\Sdk\HaoCodeConfig;
 use HaoCode\Sdk\Sandbox\SandboxConfig;
 use HaoCode\Sdk\SdkRunFactory;
@@ -261,9 +262,8 @@ final class RuntimeIntegrationTest extends TestCase
             ]],
         ], JSON_THROW_ON_ERROR));
 
+        $processes = get_resources('process');
         try {
-            $this->expectException(McpConnectionException::class);
-            $this->expectExceptionMessage('mcp__schema_probe__echo_value');
             SdkRunFactory::create(
                 new HaoCodeConfig(
                     apiKey: 'test-key',
@@ -272,6 +272,10 @@ final class RuntimeIntegrationTest extends TestCase
                 ),
                 SdkRuntime::app(AgentLoopFactory::class),
             );
+            $this->fail('An explicitly requested tool with an invalid schema must fail preflight.');
+        } catch (McpConnectionException $e) {
+            $this->assertStringContainsString('mcp__schema_probe__echo_value', $e->getMessage());
+            $this->assertSame([], array_diff_key(get_resources('process'), $processes), 'Preflight left an MCP process open.');
         } finally {
             @unlink($projectDir.'/.haocode/settings.json');
             @rmdir($projectDir.'/.haocode');
@@ -323,18 +327,46 @@ final class RuntimeIntegrationTest extends TestCase
         }
     }
 
-    public function test_sandbox_wildcard_does_not_implicitly_enable_host_mcp_servers(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('sandboxMcpSelections')]
+    public function test_sandbox_only_starts_and_registers_explicitly_enabled_mcp_tools(
+        array $allowed, array $denied, array $expected,
+    ): void
     {
-        $allowsMcpTools = new \ReflectionMethod(SdkRunFactory::class, 'allowsMcpTools');
+        $started = sys_get_temp_dir().'/haocode-mcp-started-'.bin2hex(random_bytes(4));
+        $conversation = HaoCode::conversation(new HaoCodeConfig(
+            apiKey: 'test-key',
+            allowedTools: $allowed,
+            disallowedTools: $denied,
+            sandbox: SandboxConfig::local(cleanup: 'always'),
+            mcpServers: ['demo' => [
+                'transport' => 'stdio',
+                'command' => PHP_BINARY,
+                'args' => [dirname(__DIR__, 2).'/fixtures/mcp-jsonl-probe-server.php'],
+                'env' => ['HAOCODE_MCP_STARTED_FILE' => $started],
+            ]],
+        ));
 
-        $this->assertFalse($allowsMcpTools->invoke(null, new HaoCodeConfig(
-            allowedTools: ['*'],
-            sandbox: SandboxConfig::local(),
-        )));
-        $this->assertTrue($allowsMcpTools->invoke(null, new HaoCodeConfig(
-            allowedTools: ['mcp__context7__query_docs'],
-            sandbox: SandboxConfig::local(),
-        )));
+        try {
+            $names = array_keys($conversation->getLoop()->getToolManifest());
+            $this->assertSame($expected !== [], is_file($started), 'Unexpected host MCP startup.');
+            $this->assertSame($expected, array_values(array_intersect($names, [
+                'mcp__demo__echo_value', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
+            ])));
+        } finally {
+            $conversation->close();
+            @unlink($started);
+        }
+    }
+
+    public static function sandboxMcpSelections(): iterable
+    {
+        $tool = 'mcp__demo__echo_value';
+        yield 'wildcard alone' => [['*'], [], []];
+        yield 'explicit tool' => [[$tool], [], [$tool]];
+        yield 'wildcard plus one tool' => [['*', $tool], [], [$tool]];
+        yield 'wildcard plus a resource tool' => [['*', 'ListMcpResourcesTool'], [], ['ListMcpResourcesTool']];
+        yield 'denied tool' => [[$tool], [$tool], []];
+        yield 'denied resource tool' => [['*', 'ReadMcpResourceTool'], ['ReadMcpResourceTool'], []];
     }
 
     /** @param array<string, string> $env */

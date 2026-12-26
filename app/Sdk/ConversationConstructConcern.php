@@ -24,13 +24,10 @@ trait ConversationConstructConcern
         private readonly ?StreamingClient $streamingClient = null,
         ?ConversationBootstrap $bootstrap = null,
     ) {
-        $this->agent = Agent::fromConfig($config);
-        $this->options = RunOptions::fromConfig($config);
         $resumeSnapshot = $bootstrap?->resumeSnapshot;
         $this->snapshotRestored = $resumeSnapshot !== null;
-        $this->run = SdkRunFactory::createFromAgent(
-            $this->agent,
-            $this->options,
+        $this->run = SdkRunFactory::create(
+            $config,
             $factory,
             $streamingClient,
             $resumeSnapshot,
@@ -79,11 +76,11 @@ trait ConversationConstructConcern
             try {
                 $result = (new AgentInvocation(
                     input: $userInput,
-                    onTextDelta: $this->options->onText,
-                    onToolStart: $this->options->onToolStart,
-                    onToolComplete: $this->options->onToolComplete,
-                    onTurnStart: $this->options->onTurnStart,
-                    onThinkingDelta: $this->options->onThinking,
+                    onTextDelta: $this->config->onText,
+                    onToolStart: $this->config->onToolStart,
+                    onToolComplete: $this->config->onToolComplete,
+                    onTurnStart: $this->config->onTurnStart,
+                    onThinkingDelta: $this->config->onThinking,
                 ))->invoke($this->loop);
             } catch (HumanInterruptException $exception) {
                 $this->run->preserveSandboxOnClose();
@@ -99,7 +96,7 @@ trait ConversationConstructConcern
                 text: $result->text,
                 usage: $result->usage,
                 cost: $result->cost,
-                sessionId: $this->options->ephemeral ? null : $result->sessionId,
+                sessionId: $this->config->ephemeral ? null : $result->sessionId,
                 // Per-operation Agent loop turns (not cumulative conversation sends).
                 turnsUsed: $result->turnsUsed,
                 terminationReason: $result->terminationReason,
@@ -158,22 +155,22 @@ trait ConversationConstructConcern
                         onToolStart: $onToolStart,
                         onToolComplete: $onToolComplete,
                         onTurnStart: $onTurnStart,
-                        onThinkingDelta: $this->options->onThinking,
+                        onThinkingDelta: $this->config->onThinking,
                     ))->invoke($this->loop);
                 },
                 terminalMessage: fn ($result): Message => Message::result(
                     text: $result->text,
                     usage: $result->usage,
                     cost: $result->cost,
-                    sessionId: $this->options->ephemeral ? null : $result->sessionId,
+                    sessionId: $this->config->ephemeral ? null : $result->sessionId,
                     terminationReason: $result->terminationReason,
                 ),
                 release: $release,
                 preserveInterrupt: fn () => $this->run->preserveSandboxOnClose(),
-                onText: $this->options->onText,
-                onToolStart: $this->options->onToolStart,
-                onToolComplete: $this->options->onToolComplete,
-                onTurnStart: $this->options->onTurnStart,
+                onText: $this->config->onText,
+                onToolStart: $this->config->onToolStart,
+                onToolComplete: $this->config->onToolComplete,
+                onTurnStart: $this->config->onTurnStart,
             );
 
             while (($message = $stream->nextMessage()) !== null) {
@@ -226,11 +223,11 @@ trait ConversationConstructConcern
                 $outcome = $this->loop->resumeInterruptOutcome(
                     interruptId: $interruptId,
                     decisions: $decisions,
-                    onTextDelta: $this->options->onText,
-                    onToolStart: $this->options->onToolStart,
-                    onToolComplete: $this->options->onToolComplete,
-                    onTurnStart: $this->options->onTurnStart,
-                    onThinkingDelta: $this->options->onThinking,
+                    onTextDelta: $this->config->onText,
+                    onToolStart: $this->config->onToolStart,
+                    onToolComplete: $this->config->onToolComplete,
+                    onTurnStart: $this->config->onTurnStart,
+                    onThinkingDelta: $this->config->onThinking,
                 );
             } catch (HumanInterruptException $exception) {
                 $this->run->preserveSandboxOnClose();

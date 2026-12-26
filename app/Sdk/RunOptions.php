@@ -22,6 +22,12 @@ class RunOptions
     /** Legacy resume policy retained only while adapting HaoCodeConfig. @internal */
     private bool $legacyAllowCwdOverride = false;
 
+    /** Per-run settings retained when converting a HaoCodeConfig explicitly. */
+    private ?int $legacyContextWindow = null;
+
+    /** @var array<string, array<string, mixed>> */
+    private array $legacyMcpServers = [];
+
     /** @internal Shared with the loop for the duration of one run. */
     private ?RunSteer $runSteer = null;
 
@@ -135,7 +141,11 @@ class RunOptions
      */
     public static function fromConfig(HaoCodeConfig $config): self
     {
-        return \HaoCode\Sdk\Internal\LegacyHaoCodeConfigAdapter::toRunOptions($config);
+        $options = \HaoCode\Sdk\Internal\LegacyHaoCodeConfigAdapter::toRunOptions($config);
+        $options->legacyContextWindow = $config->contextWindow;
+        $options->legacyMcpServers = $config->mcpServers;
+
+        return $options;
     }
 
     /** @internal LegacyHaoCodeConfigAdapter is the only intended caller. */
@@ -216,6 +226,8 @@ class RunOptions
             $agent,
             $this,
             $this->legacyAllowCwdOverride,
+            $this->legacyContextWindow,
+            $this->legacyMcpServers,
         );
     }
 
@@ -254,6 +266,8 @@ class RunOptions
     {
         $copy = new self(...$values);
         $copy->legacyAllowCwdOverride = $this->legacyAllowCwdOverride;
+        $copy->legacyContextWindow = $this->legacyContextWindow;
+        $copy->legacyMcpServers = $this->legacyMcpServers;
         $copy->runSteer = $this->runSteer;
 
         return $copy;

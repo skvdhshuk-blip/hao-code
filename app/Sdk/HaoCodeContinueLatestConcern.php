@@ -192,15 +192,6 @@ trait HaoCodeContinueLatestConcern
         if (($runSnapshot['plan_exit_mode'] ?? null) === 'approval') {
             $values['planExitPolicy'] = 'approval';
         }
-        if (is_array($runSnapshot['allowed_tools'] ?? null)) {
-            $snapshotTools = array_values(array_filter(
-                $runSnapshot['allowed_tools'],
-                static fn (mixed $name): bool => is_string($name) && $name !== '',
-            ));
-            $values['allowedTools'] = in_array('*', $config->allowedTools, true)
-                ? $snapshotTools
-                : array_values(array_intersect($snapshotTools, $config->allowedTools));
-        }
         // Restore structured schema from the durable checkpoint so resume
         // re-enters the same parse/validate state machine without the caller
         // re-supplying responseSchema.
@@ -217,6 +208,15 @@ trait HaoCodeContinueLatestConcern
                 $lease,
                 $config->sandbox,
             );
+        }
+        if (is_array($runSnapshot['allowed_tools'] ?? null)) {
+            // A restored sandbox still requires explicit host MCP grants from the caller.
+            $filter = ($lease === null ? $config : new HaoCodeConfig(...$values))->toolFilter();
+            $values['allowedTools'] = array_values(array_filter(
+                $runSnapshot['allowed_tools'],
+                static fn (mixed $name): bool => is_string($name) && $name !== ''
+                    && ($filter === null || $filter($name)),
+            ));
         }
 
         return new HaoCodeConfig(...$values);
@@ -466,13 +466,7 @@ trait HaoCodeContinueLatestConcern
         // Always reuse one Conversation for parse/schema retries so tool history
         // and side effects stay in a single agent run. ephemeral still means
         // "no durable session id for the caller", not "rebuild Agent each retry".
-        if ($config->sessionId !== null) {
-            $conversation = self::resume($config->sessionId, $config);
-        } elseif ($config->continueSession) {
-            $conversation = self::continueLatest($config->cwd, $config);
-        } else {
-            $conversation = self::conversation($config);
-        }
+        $conversation = self::openConversation($config);
 
         try {
             return self::runStructuredStateMachine(

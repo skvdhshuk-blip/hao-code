@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use HaoCode\Sdk\Sandbox\SandboxRuntime;
 use HaoCode\Sdk\Sandbox\SandboxToolPolicy;
 use HaoCode\Tools\ToolRegistry;
 use Tests\TestCase;
@@ -23,17 +24,20 @@ class ToolRegistryResolutionTest extends TestCase
         $this->assertNull($registry->getTool('CronList'));
     }
 
-    public function test_every_sandbox_host_only_tool_name_is_registered_exactly(): void
+    public function test_every_registered_builtin_has_an_explicit_sandbox_policy(): void
     {
-        $registeredToolNames = array_keys(
-            $this->app->make(ToolRegistry::class)->getAllTools(),
+        $tools = $this->app->make(ToolRegistry::class)->getAllTools();
+        $policies = SandboxToolPolicy::builtins();
+        $this->assertSame(
+            array_keys($policies),
+            array_keys($tools),
+            'Register built-ins through SandboxToolPolicy::builtins() as shared, hostOnly or replace.',
         );
 
-        foreach (SandboxToolPolicy::hostOnlyToolNames() as $hostOnlyToolName) {
-            $this->assertTrue(
-                in_array($hostOnlyToolName, $registeredToolNames, true),
-                "Sandbox host-only tool '{$hostOnlyToolName}' is not registered by the SDK runtime.",
-            );
-        }
+        $this->assertEqualsCanonicalizing(
+            SandboxRuntime::RESERVED_TOOL_NAMES,
+            array_filter(array_keys($tools), SandboxToolPolicy::isReplacement(...)),
+            'Use replace() for exactly the tools reserved by SandboxRuntime::RESERVED_TOOL_NAMES.',
+        );
     }
 }

@@ -2,6 +2,7 @@
 
 namespace HaoCode\Sdk;
 
+use HaoCode\Sdk\Sandbox\SandboxToolPolicy;
 use HaoCode\Services\Permissions\PermissionMode;
 
 trait HaoCodeConfigToolFilterConcern
@@ -19,20 +20,16 @@ trait HaoCodeConfigToolFilterConcern
         }
 
         return function (string $toolName): bool {
-            if ($this->sandbox !== null) {
-                if (\HaoCode\Sdk\Sandbox\SandboxToolPolicy::isHostOnly($toolName)) {
-                    return false;
-                }
-                if ($toolName === 'Bash' && ! $this->sandbox->enablesBash()) {
-                    return false;
-                }
+            if ($this->sandbox !== null && SandboxToolPolicy::unavailableReason($toolName, $this->sandbox) !== null) {
+                return false;
             }
 
             if (in_array($toolName, $this->disallowedTools, true)) {
                 return false;
             }
 
-            if (in_array('*', $this->allowedTools, true)) {
+            if (in_array('*', $this->allowedTools, true)
+                && ($this->sandbox === null || ! SandboxToolPolicy::requiresExplicitSelection($toolName))) {
                 return true;
             }
 

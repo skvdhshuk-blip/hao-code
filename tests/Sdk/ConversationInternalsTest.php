@@ -19,10 +19,6 @@ use HaoCode\Services\Agent\MessageHistory;
 use HaoCode\Services\Session\SessionManager;
 use Tests\TestCase;
 
-/**
- * Guards the internal refactor where Conversation organizes itself around an
- * Agent definition + RunOptions instead of holding a raw HaoCodeConfig.
- */
 class ConversationInternalsTest extends TestCase
 {
     use ConversationInternalsTestTestConversationDerivesAgentAndOptionsFromConfigConcern;

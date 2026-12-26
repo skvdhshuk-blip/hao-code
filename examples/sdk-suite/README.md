@@ -54,6 +54,14 @@ For binary output, encode the bytes explicitly if the model needs them intact.
 The SDK [replaces invalid UTF-8 sequences](../../docs/SDK.md#callbacks) in tool
 results sent to the model.
 
+To try the server from Demo 09 for a single SDK run, pass its definition in
+`new HaoCodeConfig(mcpServers: ['demo-fs' => $definition], allowedTools: ['mcp__demo_fs__*'])`.
+In a sandbox, use `allowedTools: ['*', 'mcp__demo_fs__list_directory']` to
+enable the default wildcard selection plus just that one host MCP tool.
+Call `HaoCode::previewPrompt($config)` to check the discovered tools. For a
+custom model, you can set `contextWindow` on the same config and inspect
+`$result->contextWindow` after the query.
+
 Demo 18 creates a live Floo sandbox and can consume credits when a Floo key is set.
 
 ```bash

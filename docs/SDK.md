@@ -237,14 +237,13 @@ properties remain accepted for source compatibility, but are facade-level
 options and are not applied by `Runner`; configure them on `HaoCodeConfig` when
 using `HaoCode::query()`/`structured()`.
 
-The `HaoCode` facade delegates to these primitives: `HaoCode::query()` and
-`HaoCode::stream()` build an `Agent` + `RunOptions` from the given
-`HaoCodeConfig` and call `Runner`, while `Conversation` keeps its own internal
-`Agent` definition and reuses the same single run-assembly path
-(`SdkRunFactory::createFromAgent()`, internal). Interrupt resume
-(`resumeInterrupt` / `streamResumeInterrupt`) remains a `Conversation`
-capability, because resuming requires the persisted session and checkpoint
-state that only a durable conversation holds.
+The `HaoCode` facade uses the supplied `HaoCodeConfig` directly for a new or
+resumed conversation. `Runner` combines the reusable `Agent` and per-run
+`RunOptions` once at the same SDK boundary. When converting an existing
+configuration manually, pass both `Agent::fromConfig($config)` and
+`RunOptions::fromConfig($config)` to `Runner` to retain run-specific values
+such as `contextWindow` and `mcpServers`. Interrupt recovery requires the
+session and checkpoint state of a durable conversation.
 
 ---
 
@@ -492,7 +491,7 @@ When you resume via a long-lived `Conversation` handle — including one created
 by `HaoCode::resume()` in a later process — the pending checkpoint's sandbox
 lease is authoritative. The conversation rebuilds its loop after the interrupt
 and restores the working directory from (in order) the live run context, the
-session transcript canonical cwd, then `RunOptions` cwd — so a later `send()`
+session transcript canonical cwd, then `$config->cwd` — so a later `send()`
 does not fall back to the process `getcwd()` or a fresh sandbox. The rebuild
 carries the final resumed usage before delivering a terminal streaming `result`
 and releases the conversation operation before that yield, so the next `send()`
@@ -594,6 +593,7 @@ $config = new HaoCodeConfig(
 | `model` | `?string` | `null` | Model ID. Anthropic uses the configured Claude default, official DeepSeek uses `deepseek-flash`, and OpenAI / Gemini providers require an explicit or configured model |
 | `baseUrl` | `?string` | `null` | API endpoint URL (for proxies, custom endpoints). Defaults to `https://generativelanguage.googleapis.com` for `gemini` |
 | `maxTokens` | `?int` | `null` | Maximum output tokens per response |
+| `contextWindow` | `?int` | `null` | Positive context window in tokens for this run. Omit it to use the model or settings default |
 | `providerType` | `?string` | `null` | `anthropic`, `openai`, `openai_chat`, `gemini`, or the `deepseek` preset (aliases: `openai_responses` / `responses` → `openai`; `openai_chat_completions` / `chat_completions` → `openai_chat`; `google` / `google_gemini` → `gemini`). **Unknown non-empty values throw at construction** — they never silently map to Anthropic |
 | `oauthBearer` | `?bool` | `null` | When `true`, treat `apiKey` as an Anthropic OAuth access token: it is sent as `Authorization: Bearer <token>` with the `oauth-2025-04-20` beta flag (merged with the prompt-caching flag) instead of the `x-api-key` header. `null`/`false` keeps the default `x-api-key` behaviour. Anthropic provider only |
 | `headers` | `array<string, string>` | `[]` | Extra HTTP request headers merged into every provider request (e.g. GitHub Copilot's `Editor-Version` / `Copilot-Integration-Id`). A custom value overrides the provider's hardcoded header of the same name (case-insensitive), except `Authorization` / `x-api-key` / `x-goog-api-key`, which always stay under the SDK's authentication logic. Invalid entries (non-string keys/values, invalid header names, CR/LF) are filtered out |
@@ -786,6 +786,7 @@ their documented override behavior in every mode.
 | `allowedTools` | `string[]` | `[]` | Tools to allow. `['*']` explicitly enables all tools |
 | `disallowedTools` | `string[]` | `[]` | Tools to deny (takes precedence over allowed) |
 | `tools` | `SdkTool[]` | `[]` | Custom tools to register |
+| `mcpServers` | `array` | `[]` | MCP definitions keyed by server name. Inline entries override same-name settings for this run. Allow the corresponding tools with `allowedTools` |
 | `skills` | `SdkSkill[]` | `[]` | Custom skills to register |
 | `skillDirectories` | `string[]` | `[]` | Additional explicit directories containing `<name>/SKILL.md` packages |
 | `recursiveSkillDiscovery` | `bool` | `false` | Recursively discover nested Skill packages; shallow same-name packages win |
@@ -1465,8 +1466,9 @@ $result = HaoCode::query('Look up the current Symfony Process API with Context7'
 ));
 ```
 
-MCP connections belong to the isolated SDK run and are closed with it. No MCP
-server is started or contacted when `allowedTools` does not enable an MCP tool.
+The SDK checks `disallowedTools` before connecting. If the only requested MCP
+tool is denied, the SDK skips the connection. It closes open connections when
+the run ends or tool discovery fails during setup.
 
 Include `ToolSearch` and the allowed MCP tool names in `allowedTools`, or use
 `['*']` on a trusted host. The built-in search tool defers external definitions
@@ -1475,8 +1477,12 @@ safe input budget. Search matches appear in the following model request.
 If search is disabled, all enabled definitions are sent directly. Resource
 tools are registered once against the current run's MCP connections.
 
-With a sandbox active, the wildcard `allowedTools: ['*']` does not implicitly
-enable host-side MCP servers; list each required `mcp__...` tool explicitly.
+In a sandbox, `*` never grants host-side MCP tools, even alongside an explicit
+tool name. Select individual tools or a server prefix such as `mcp__context7__*`.
+List `ListMcpResourcesTool` and `ReadMcpResourceTool` separately if needed.
+When resuming an interrupt, the SDK keeps only tools allowed by both the
+checkpoint and the new configuration.
+
 For stdio servers, Hao Code passes only basic launch variables (`PATH`, `HOME`,
 temporary-directory and locale variables) plus the server's explicit `env` map.
 Configure required credentials explicitly:
@@ -1563,7 +1569,7 @@ host application.
 
 ## Code navigation
 
-The `Lsp` tool selects a language server for the current project root and
+The `LSP` tool selects a language server for the current project root and
 language. Positions supplied to the tool start at 1. An empty lookup is a
 successful result. Startup, transport and server errors return tool errors.
 The required language server must be installed on the host.
@@ -2542,9 +2548,9 @@ echo "Total cost: \${$conv->getCost()}";
 
 ## Credential Pools
 
-`CredentialPool` rotates API keys inside a canonical provider bucket
-(`anthropic`, `openai`, or `openai_chat`). Higher-priority credentials are tried
-first; equal-priority credentials use round-robin selection. A 429,
+`CredentialPool` rotates API keys within the bucket selected by `ProviderEndpoint::credentialBucket()`.
+Official DeepSeek has its own bucket even though it uses OpenAI Chat Completions.
+Higher-priority credentials are tried first. Equal-priority credentials rotate in order. A 429,
 `rate_limit_error`, or `overloaded_error` temporarily exhausts the selected key
 and retries with another healthy key.
 
@@ -2668,7 +2674,7 @@ internal modules. See `tests/Feature/SdkE2ETest.php` for the current end-to-end
 SDK examples.
 
 Provider conformance tests live under `tests/Provider`. The same matrix runs
-against Anthropic, OpenAI Responses, and OpenAI Chat for text, tool calls,
+against Anthropic, OpenAI Responses, OpenAI Chat, and Gemini for text, tool calls,
 multi-turn tools, structured text, thinking, usage, and abort. The fault
 catalog under `tests/fixtures/provider-conformance/faults` covers HTTP failures,
 provider stream errors, transport interruptions, malformed JSON, oversized SSE

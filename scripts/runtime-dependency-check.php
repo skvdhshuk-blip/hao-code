@@ -4,17 +4,40 @@ declare(strict_types=1);
 
 namespace HaoCode\Scripts;
 
+use HaoAi\Provider\StreamingProvider;
+use HaoCode\Sdk\HaoCode;
+use HaoCode\Services\Agent\AgentLoop;
+use HaoCode\Support\Runtime\SdkRuntime;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Function_;
+use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\Parser;
+use PhpParser\ParserFactory;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
 
+require_once dirname(__DIR__).'/vendor/autoload.php';
+
 final class RuntimeDependencyCheck
 {
+    private readonly Parser $parser;
+
+    public function __construct()
+    {
+        $this->parser = (new ParserFactory)->createForNewestSupportedVersion();
+    }
+
     /** @return list<string> */
     public static function audit(string $projectRoot): array
     {
         $projectRoot = realpath($projectRoot) ?: throw new RuntimeException('Project root does not exist.');
+        $checker = new self;
         $issues = [];
         foreach ([$projectRoot.'/app/Services', $projectRoot.'/app/Tools'] as $root) {
             foreach (self::phpFiles($root) as $path) {
@@ -22,7 +45,8 @@ final class RuntimeDependencyCheck
                 if (! is_string($source)) {
                     throw new RuntimeException("Unable to read {$path}.");
                 }
-                array_push($issues, ...self::scan($source, ltrim(str_replace($projectRoot, '', $path), '/')));
+                $relative = str_replace('\\', '/', substr($path, strlen($projectRoot) + 1));
+                array_push($issues, ...$checker->scan($source, $relative));
             }
         }
         sort($issues);
@@ -47,54 +71,72 @@ final class RuntimeDependencyCheck
     }
 
     /** @return list<string> */
-    private static function scan(string $source, string $path): array
+    public function scan(string $source, string $path): array
     {
-        $tokens = token_get_all($source);
+        try {
+            $nodes = (new NodeTraverser(new NameResolver))->traverse($this->parser->parse($source) ?? []);
+        } catch (\PhpParser\Error $error) {
+            return ["{$path}:{$error->getStartLine()} {$error->getRawMessage()}"];
+        }
+
         $issues = [];
-        $previous = null;
-        for ($index = 0, $count = count($tokens); $index < $count; $index++) {
-            $token = $tokens[$index];
-            if (! is_array($token)) {
-                if (trim($token) !== '') {
-                    $previous = $token;
+        $finder = new NodeFinder;
+        foreach ($finder->findInstanceOf($nodes, Name\FullyQualified::class) as $reference) {
+            $name = $reference->toString();
+            $hint = self::forbiddenDependency($name, $path);
+            if ($hint !== null) {
+                $issues[] = "{$path}:{$reference->getStartLine()} references {$name}. {$hint}";
+            }
+        }
+
+        // Only unconditional declarations prevent PHP's fallback to a global helper.
+        $localFunctions = [];
+        foreach ($nodes as $namespace) {
+            if (! $namespace instanceof Namespace_ || $namespace->name === null) {
+                continue;
+            }
+            foreach ($namespace->stmts as $statement) {
+                if ($statement instanceof Function_) {
+                    $localFunctions[$statement->namespacedName->toLowerString()] = true;
                 }
+            }
+        }
+        foreach ($finder->findInstanceOf($nodes, FuncCall::class) as $call) {
+            if (! $call->name instanceof Name) {
                 continue;
             }
-            if (in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+            $local = $call->name->getAttribute('namespacedName');
+            if ($local instanceof Name && isset($localFunctions[$local->toLowerString()])) {
                 continue;
             }
-
-            $text = ltrim($token[1], '\\');
-            if (in_array($token[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)
-                && ($text === 'SdkRuntime' || str_ends_with($text, '\\SdkRuntime'))) {
-                $issues[] = "{$path}:{$token[2]} references SdkRuntime below the SDK composition edge.";
+            $helper = $call->name->toLowerString();
+            if (in_array($helper, ['app', 'config', 'storage_path'], true)) {
+                $issues[] = "{$path}:{$call->getStartLine()} calls global {$helper}(). Inject the service, settings or storage path instead.";
             }
-
-            $next = self::nextSignificant($tokens, $index + 1);
-            if ($token[0] === T_STRING && $token[1] === 'HaoCode' && $next === T_DOUBLE_COLON) {
-                $issues[] = "{$path}:{$token[2]} calls the HaoCode facade below the SDK composition edge.";
-            }
-            if ($token[0] === T_STRING
-                && in_array($token[1], ['app', 'config', 'storage_path'], true)
-                && $next === '('
-                && ! in_array($previous, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
-                $issues[] = "{$path}:{$token[2]} calls global helper {$token[1]}().";
-            }
-            $previous = $token[0];
         }
 
         return $issues;
     }
 
-    private static function nextSignificant(array $tokens, int $start): int|string|null
+    private static function forbiddenDependency(string $name, string $path): ?string
     {
-        for ($index = $start, $count = count($tokens); $index < $count; $index++) {
-            $token = $tokens[$index];
-            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
-                continue;
-            }
+        if (strcasecmp($name, HaoCode::class) === 0 || strcasecmp($name, SdkRuntime::class) === 0) {
+            return 'Inject the dependency at the SDK composition root.';
+        }
 
-            return is_array($token) ? $token[0] : $token;
+        if ((str_starts_with($path, 'app/Tools/') || str_starts_with($path, 'app/Services/Run/'))
+            && strcasecmp($name, AgentLoop::class) === 0) {
+            return 'Use ToolUseContext or AgentLoopFactory, or pass the required run data.';
+        }
+
+        if (str_starts_with($path, 'app/Services/Agent/')) {
+            foreach (['HaoCode\\Services\\Api\\', 'HaoAi\\Provider\\'] as $prefix) {
+                // PHP ignores namespace case, but Composer needs the canonical prefix.
+                if (strncasecmp($name, $prefix, strlen($prefix)) === 0
+                    && is_subclass_of($prefix.substr($name, strlen($prefix)), StreamingProvider::class)) {
+                    return 'Inject LlmProvider and let StreamingClient select the protocol.';
+                }
+            }
         }
 
         return null;
@@ -108,7 +150,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__FILE__)) {
             fwrite(STDERR, "Runtime dependency check failed:\n- ".implode("\n- ", $issues)."\n");
             exit(1);
         }
-        fwrite(STDOUT, "OK: app/Services and app/Tools do not depend on SDK runtime globals.\n");
+        fwrite(STDOUT, "OK: app/Services and app/Tools respect runtime dependency boundaries.\n");
     } catch (\Throwable $exception) {
         fwrite(STDERR, "Runtime dependency check failed: {$exception->getMessage()}\n");
         exit(1);

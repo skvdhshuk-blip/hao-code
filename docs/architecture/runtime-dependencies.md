@@ -6,7 +6,9 @@ This document describes how the SDK depends on the shared agent loop and model a
 
 ```mermaid
 flowchart TD
-    SDK["Agent / RunOptions / HaoCodeConfig / SandboxConfig"] --> Factory["SdkRunFactory"]
+    Config["HaoCode / Conversation"] -->|"HaoCodeConfig"| Spec["RunSpec · config + limits"]
+    Runner["Runner"] -->|"Agent + RunOptions"| Spec
+    Spec --> Factory["SdkRunFactory"]
     Factory --> Agent["AgentLoopFactory / AgentLoop"]
     Factory --> Guard["RunCapabilityGuard / RunCapabilityResolver"]
     Agent --> Core["hao-agent-core · TurnLoop"]
@@ -16,16 +18,16 @@ flowchart TD
     Guard --> Capabilities["hao-ai · ProviderCapabilityRegistry"]
     Client["StreamingClient"] -. "implements" .-> Provider
     Client --> Registry["hao-ai · ProviderRegistry"]
-    Client --> Adapters["SDK adapters for the three hao-ai providers"]
+    Client --> Adapters["SDK adapters for hao-ai providers"]
 ```
 
 ## Rules
 
 1. Public SDK definitions remain stable data and facade APIs. Additive options must preserve existing defaults and must not expose provider wire objects.
-2. `SdkRunFactory` is the composition root. It may adapt public SDK configuration to internal services.
+2. `RunSpec` retains the supplied `HaoCodeConfig` or builds one from `Agent` and `RunOptions`. `SdkRunFactory` assembles runtime services from that configuration and its validated limits. `RunSpecTest` checks the conversion with a non-default value for every public constructor parameter.
 3. `Sdk\Internal\RunCapabilityGuard` is the run-scoped authority. It combines `HaoCodeConfig`, the current `SettingsManager`, the real assembled tool names, sandbox settings, permission mode, and budget pricing through `RunCapabilityResolver`.
 4. `HaoAi\Capability` resolves provider, model and endpoint facts from `HaoAi\Model\ResolvedProviderConfig`. The compatibility aliases in `app/Support/Runtime/model-aliases.php` keep existing PHP type declarations and exception handlers working.
-5. Agent services consume `LlmProvider`. They do not select Anthropic, OpenAI Responses or OpenAI Chat adapters directly.
+5. Agent services consume `LlmProvider`. The dependency check rejects concrete protocol adapters here, direct `AgentLoop` references in tools and run storage, and SDK globals in services and tools.
 6. `StreamingClient` dispatches through `ProviderRegistry`. Adding another wire adapter must not add provider selection branches to `AgentLoop` or `QueryEngine`.
 7. Requested capability preflight runs before provider construction, sandbox creation and MCP connection setup. After assembly, the guard binds the exact `ToolRegistry` names. Runtime mutations are atomic, and `QueryEngine` invokes the guard again at the final provider-I/O boundary.
 8. `SettingsManager` implements `HaoAi\Provider\ProviderSettings` and owns the active provider identity. `StreamingClient`, `PooledProvider`, capability validation, tracing, and cost tracking resolve it at request time.
@@ -37,6 +39,26 @@ flowchart TD
 14. `ToolRegistry` is the tool identity authority. Registration validates the stable name and root input schema; duplicate names fail unless the composition root calls explicit `replace()` for a framework-owned backend substitution. Capability preflight consumes the registry's validated manifest, not a second list assembled from config.
 15. A child registry is derived only from the parent's already assembled registry. Filtering may remove tools; child configuration cannot add a missing name, swap its implementation, open another MCP set, or create an independent sandbox.
 16. `AgentTurnLoop` passes model, answer and tool callbacks to `HaoAgent\Core\Loop\TurnLoop`. The SDK owns approvals, history, persistence and sandbox policy. Neither standalone package depends on `hao-code`.
+
+## Built-in tools and sandbox selection
+
+`SandboxToolPolicy::builtins()` lists each base implementation in prompt order.
+Declare it as `shared`, `hostOnly`, or `replace` with its sandbox class.
+`SdkRuntime` checks the actual tool name at registration. The SDK filter and
+preflight consult the same policy before connecting to external services.
+`ToolRegistryResolutionTest` compares both the registered names and the public
+`SandboxRuntime::RESERVED_TOOL_NAMES` list with the declarations. Run-specific
+tools, custom tools and MCP tools still use the assembled registry.
+
+## Memory summaries
+
+`TieredSummarizer` keeps memory local unless given explicit provider settings.
+It owns the two prompts, token limits and fallback. `SimpleCompletionClient::forMemory()`
+only enables the existing Anthropic, OpenAI Chat and Gemini protocols. It delegates
+headers, payloads and visible-text extraction to `hao-ai`'s `TextCompletion`.
+`MemorySummaryHttpClient` preserves a 30-second timeout and the existing Chat
+gateway contract of `{baseUrl}/chat/completions` with temperature 0.3. These
+overrides apply only to memory requests.
 
 ## Filesystem and search capability matrix
 
@@ -63,6 +85,7 @@ search feature set.
 Changes to these boundaries must keep all of the following green:
 
 ```bash
+composer run quality:dependency-direction
 php scripts/sdk-bc-check.php --verify
 ./vendor/bin/phpunit tests/Unit/CapabilityArchitectureTest.php
 ./vendor/bin/phpunit tests/Provider

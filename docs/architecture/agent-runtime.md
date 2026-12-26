@@ -105,7 +105,7 @@ trait；当依赖可以显式传参、状态可以抽成 value object 时，再�
 
 ```mermaid
 flowchart LR
-  Adapter["三种模型协议"] --> Parser["HaoAi StreamProcessor"]
+  Adapter["模型协议适配器"] --> Parser["HaoAi StreamProcessor"]
   Parser --> Event["ModelEvent"]
   Event --> Client["HaoAi Client"]
   Client --> Bridge["HaoAiModel"]
@@ -147,14 +147,14 @@ Agent -> Compact -> Agent(MessageHistory/QueryEngine)
 禁止：
 
 ```
-Agent -> Sdk\HaoCode
-Agent -> SdkRuntime
-Tools -> AgentLoop
-Services/Run -> AgentLoop
+{Services, Tools} -> {Sdk\HaoCode, SdkRuntime, app(), config(), storage_path()}
+{Tools, Services/Run} -> AgentLoop
+Services/Agent -> 具体模型协议适配器
 ```
 
-`scripts/runtime-dependency-check.php` 负责检查前两条；tool 实现通过
-`ToolUseContext` 反向访问 run 资源，不能直接依赖 loop。
+`composer run quality:dependency-direction` 解析 PHP 命名空间和别名后检查上述依赖。
+工具通过 `ToolUseContext` 访问本次运行的资源，需要创建子任务时注入
+`AgentLoopFactory`。模型请求通过 `LlmProvider` 发出，由 `StreamingClient` 选择协议。
 
 ## 5. 变更检查清单
 

@@ -35,21 +35,6 @@ class Conversation
     private bool $operationActive = false;
 
     /**
-     * The agent definition backing this conversation, normalized from the
-     * constructor config via {@see Agent::fromConfig()}. Everything that
-     * defines the agent (model, tools, prompts, permissions, sandbox,
-     * headers) is owned by this object; session/resume concerns stay on
-     * the Conversation itself.
-     */
-    private readonly Agent $agent;
-
-    /**
-     * Per-run execution options (callbacks, persistence, budget, cwd),
-     * derived from the same constructor config.
-     */
-    private readonly RunOptions $options;
-
-    /**
      * What the next turn would send now: the system prompt blocks and the
      * tool definitions, without contacting the provider.
      *

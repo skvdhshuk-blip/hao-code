@@ -3,15 +3,15 @@
 namespace HaoCode\Services\Memory;
 
 use HaoCode\Services\Agent\ContextBudget;
+use HaoCode\Services\Api\SimpleCompletionClient;
 use HaoCode\Services\Settings\SettingsManager;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
  * Generate L0/L1/L2 tiered summaries for memory entries.
  *
- * Remote summaries require explicitly injected provider settings,
- * rule-based truncation otherwise. Supports Anthropic Messages API,
- * OpenAI Chat Completions, and native Google Gemini wire formats.
+ * Remote summaries require explicitly injected provider settings.
+ * Otherwise memory stays local, even when credentials are present.
  */
 class TieredSummarizer
 {
@@ -57,19 +57,16 @@ class TieredSummarizer
 
     private function tryLlmSummarize(string $content): ?array
     {
-        $resolved = $this->resolveProviderConfig();
-        if ($resolved === null) {
+        if ($this->settings === null) {
             return null;
         }
 
-        ['apiKey' => $apiKey, 'baseUrl' => $baseUrl, 'model' => $model, 'provider' => $provider] = $resolved;
-
-        if ($apiKey === '' || $apiKey === null) {
+        $client = SimpleCompletionClient::forMemory($this->settings, $this->httpClient);
+        if ($client === null) {
             return null;
         }
 
-        $l0 = $this->callLlm(
-            $apiKey, $baseUrl, $model, $provider,
+        $l0 = $client->complete(
             'Summarize the following into exactly ONE sentence (max 50 tokens). Be concise and factual.',
             $content,
             80,
@@ -79,8 +76,7 @@ class TieredSummarizer
             return null;
         }
 
-        $l1 = $this->callLlm(
-            $apiKey, $baseUrl, $model, $provider,
+        $l1 = $client->complete(
             'Summarize the following into a structured overview with key points (max 500 tokens). Use bullet points where appropriate.',
             $content,
             600,
@@ -149,150 +145,5 @@ class TieredSummarizer
         }
 
         return mb_substr($text, 0, $low).'...';
-    }
-
-    /**
-     * Call LLM API for summarization. Supports Anthropic Messages, OpenAI Chat Completions, and Gemini.
-     */
-    private function callLlm(
-        string $apiKey,
-        string $baseUrl,
-        string $model,
-        string $provider,
-        string $systemPrompt,
-        string $userContent,
-        int $maxTokens,
-    ): ?string {
-        try {
-            $client = $this->httpClient ?? \Symfony\Component\HttpClient\HttpClient::create();
-
-            if ($provider === 'anthropic') {
-                return $this->callAnthropic($client, $apiKey, $baseUrl, $model, $systemPrompt, $userContent, $maxTokens);
-            }
-            if ($provider === 'gemini') {
-                return $this->callGemini($client, $apiKey, $baseUrl, $model, $systemPrompt, $userContent, $maxTokens);
-            }
-
-            return $this->callOpenAiChat($client, $apiKey, $baseUrl, $model, $systemPrompt, $userContent, $maxTokens);
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    private function callAnthropic(
-        $client, string $apiKey, string $baseUrl, string $model,
-        string $systemPrompt, string $userContent, int $maxTokens,
-    ): ?string {
-        $response = $client->request('POST', rtrim($baseUrl, '/') . '/v1/messages', [
-            'headers' => [
-                'x-api-key' => $apiKey,
-                'anthropic-version' => '2023-06-01',
-                'Content-Type' => 'application/json',
-            ],
-            'json' => [
-                'model' => $model,
-                'max_tokens' => $maxTokens,
-                'system' => $systemPrompt,
-                'messages' => [
-                    ['role' => 'user', 'content' => $userContent],
-                ],
-            ],
-            'timeout' => 30,
-        ]);
-
-        if ($response->getStatusCode() !== 200) {
-            return null;
-        }
-
-        $data = $response->toArray();
-
-        return $data['content'][0]['text'] ?? null;
-    }
-
-    private function callOpenAiChat(
-        $client, string $apiKey, string $baseUrl, string $model,
-        string $systemPrompt, string $userContent, int $maxTokens,
-    ): ?string {
-        $response = $client->request('POST', rtrim($baseUrl, '/') . '/chat/completions', [
-            'headers' => [
-                'Authorization' => 'Bearer ' . $apiKey,
-                'Content-Type' => 'application/json',
-            ],
-            'json' => [
-                'model' => $model,
-                'messages' => [
-                    ['role' => 'system', 'content' => $systemPrompt],
-                    ['role' => 'user', 'content' => $userContent],
-                ],
-                'max_tokens' => $maxTokens,
-                'temperature' => 0.3,
-            ],
-            'timeout' => 30,
-        ]);
-
-        if ($response->getStatusCode() !== 200) {
-            return null;
-        }
-
-        $data = $response->toArray();
-
-        return $data['choices'][0]['message']['content'] ?? null;
-    }
-
-    private function callGemini(
-        $client, string $apiKey, string $baseUrl, string $model,
-        string $systemPrompt, string $userContent, int $maxTokens,
-    ): ?string {
-        $response = $client->request('POST', \HaoAi\Provider\GeminiProvider::endpointUrl($baseUrl, $model, false), [
-            'headers' => [
-                'x-goog-api-key' => $apiKey,
-                'Content-Type' => 'application/json',
-            ],
-            'json' => [
-                'systemInstruction' => ['parts' => [['text' => $systemPrompt]]],
-                'contents' => [['role' => 'user', 'parts' => [['text' => $userContent]]]],
-                'generationConfig' => ['maxOutputTokens' => $maxTokens],
-            ],
-            'timeout' => 30,
-        ]);
-
-        if ($response->getStatusCode() !== 200) {
-            return null;
-        }
-
-        $data = $response->toArray();
-        $chunks = [];
-        foreach ($data['candidates'][0]['content']['parts'] ?? [] as $part) {
-            if (is_array($part) && empty($part['thought']) && is_string($part['text'] ?? null)) {
-                $chunks[] = $part['text'];
-            }
-        }
-
-        return $chunks !== [] ? implode('', $chunks) : null;
-    }
-
-    /** @return array{apiKey: string, baseUrl: string, model: string, provider: string}|null */
-    private function resolveProviderConfig(): ?array
-    {
-        // Writing SDK memory must never select a remote endpoint from ambient credentials.
-        if ($this->settings === null) {
-            return null;
-        }
-
-        try {
-            $provider = $this->settings->getProviderType();
-            if (! in_array($provider, ['anthropic', 'openai_chat', 'gemini'], true)) {
-                return null;
-            }
-
-            return [
-                'apiKey' => $this->settings->getApiKey(),
-                'baseUrl' => $this->settings->getBaseUrl(),
-                'model' => $this->settings->getModel(),
-                'provider' => $provider,
-            ];
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

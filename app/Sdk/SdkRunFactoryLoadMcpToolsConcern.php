@@ -34,7 +34,14 @@ trait SdkRunFactoryLoadMcpToolsConcern
      */
     private static function loadMcpTools(HaoCodeConfig $config, string $projectDirectory): array
     {
-        if (! self::allowsMcpTools($config)) {
+        $filter = $config->toolFilter() ?? static fn (string $name): bool => true;
+        $connectAll = ($config->sandbox === null && in_array('*', $config->allowedTools, true))
+            || $filter('ListMcpResourcesTool') || $filter('ReadMcpResourceTool');
+        $requestedNames = array_values(array_filter(
+            $config->allowedTools,
+            static fn (string $name): bool => str_starts_with($name, 'mcp__') && $filter($name),
+        ));
+        if (! $connectAll && $requestedNames === []) {
             return [[], null];
         }
 
@@ -46,8 +53,8 @@ trait SdkRunFactoryLoadMcpToolsConcern
         );
         $servers = $configManager->listServers();
         if ($servers === []) {
-            foreach ($config->allowedTools as $toolName) {
-                if (str_starts_with($toolName, 'mcp__') && ! str_ends_with($toolName, '*')) {
+            foreach ($requestedNames as $toolName) {
+                if (! str_ends_with($toolName, '*')) {
                     throw McpConnectionException::application(
                         "Explicitly allowed MCP tool has no configured server: {$toolName}"
                     );
@@ -58,17 +65,33 @@ trait SdkRunFactoryLoadMcpToolsConcern
         }
 
         $connectionManager = new McpConnectionManager($configManager);
-        $connectAll = ($config->sandbox === null && in_array('*', $config->allowedTools, true))
-            || in_array('ListMcpResourcesTool', $config->allowedTools, true)
-            || in_array('ReadMcpResourceTool', $config->allowedTools, true);
+        try {
+            $tools = self::connectMcpTools($connectionManager, $servers, $requestedNames, $connectAll, $filter);
+
+            return [$tools, $connectionManager];
+        } catch (\Throwable $e) {
+            $connectionManager->disconnectAll();
+            throw $e;
+        }
+    }
+
+    /**
+     * @param list<string> $requestedNames
+     * @param callable(string): bool $filter
+     * @return list<\HaoCode\Contracts\ToolInterface>
+     */
+    private static function connectMcpTools(
+        McpConnectionManager $connectionManager,
+        array $servers,
+        array $requestedNames,
+        bool $connectAll,
+        callable $filter,
+    ): array {
         foreach ($servers as $server) {
             $prefix = McpConnectionManager::buildToolName($server['name'], '');
             $isAllowed = $connectAll;
             $requiresExact = false;
-            foreach ($config->allowedTools as $toolName) {
-                if (! str_starts_with($toolName, 'mcp__')) {
-                    continue;
-                }
+            foreach ($requestedNames as $toolName) {
                 if (str_ends_with($toolName, '*')) {
                     $wildcardPrefix = substr($toolName, 0, -1);
                     if (str_starts_with($prefix, $wildcardPrefix) || str_starts_with($wildcardPrefix, $prefix)) {
@@ -93,16 +116,11 @@ trait SdkRunFactoryLoadMcpToolsConcern
                 // Connection failures remain available through the manager.
             }
         }
-        $filter = $config->toolFilter();
         $tools = [];
         $registeredNames = [];
-        $requestedNames = array_values(array_filter(
-            $config->allowedTools,
-            static fn (string $toolName): bool => str_starts_with($toolName, 'mcp__'),
-        ));
 
         foreach ($connectionManager->discoverAllTools() as $definition) {
-            if ($filter !== null && ! $filter($definition['qualifiedName'])) {
+            if (! $filter($definition['qualifiedName'])) {
                 continue;
             }
             if (isset($registeredNames[$definition['qualifiedName']])) {
@@ -141,32 +159,20 @@ trait SdkRunFactoryLoadMcpToolsConcern
             if (str_ends_with($requestedName, '*')) {
                 continue;
             }
-            if (($filter === null || $filter($requestedName)) && ! isset($registeredNames[$requestedName])) {
+            if (! isset($registeredNames[$requestedName])) {
                 throw McpConnectionException::application(
                     "Explicitly allowed MCP tool was not discovered: {$requestedName}"
                 );
             }
         }
 
-        if ($filter === null || $filter('ListMcpResourcesTool')) {
+        if ($filter('ListMcpResourcesTool')) {
             $tools[] = new ListMcpResourcesTool($connectionManager);
         }
-        if ($filter === null || $filter('ReadMcpResourceTool')) {
+        if ($filter('ReadMcpResourceTool')) {
             $tools[] = new ReadMcpResourceTool($connectionManager);
         }
 
-        return [$tools, $connectionManager];
-    }
-
-    private static function allowsMcpTools(HaoCodeConfig $config): bool
-    {
-        foreach ($config->allowedTools as $toolName) {
-            if (str_starts_with($toolName, 'mcp__')
-                || in_array($toolName, ['ListMcpResourcesTool', 'ReadMcpResourceTool'], true)) {
-                return true;
-            }
-        }
-
-        return $config->sandbox === null && in_array('*', $config->allowedTools, true);
+        return $tools;
     }
 }
